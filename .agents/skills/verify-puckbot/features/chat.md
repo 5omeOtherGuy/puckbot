@@ -26,7 +26,7 @@ Preconditions:
 - **Reload.** `agent-browser reload`. The same messages show, each once, with no duplicate of the last reply.
 - **Restart.** `amp orb service restart pbv-<run>` (or kill and relaunch the pid with the same `PUCKBOT_STATE` and port). Reopen the page. The bot and its history are there.
 - **Phone.** `agent-browser set viewport 390 844 2`, reload, tap the bot, send `Reply with only the word Cove`. One reply. Screenshot.
-- **Side effect.** `verify.sh export` the bot thread: the user messages and replies appear in Amp in the same order.
+- **Side effect.** `verify.sh export` the bot thread: the user messages appear in Amp in the same order. Filter the export to text blocks starting with your prompt, such as `jq -r '.messages[] | select(.role=="user") | .content[]? | select(.type=="text") | .text | select(startswith("Reply with only"))'`; every user message also carries the plugin's hidden per-turn profile text.
 
 ## Gotchas
 
