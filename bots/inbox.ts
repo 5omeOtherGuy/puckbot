@@ -3,7 +3,7 @@ import type { Database } from 'bun:sqlite'
 import { createCipheriv, hkdfSync, randomBytes } from 'node:crypto'
 import { text } from './backup.ts'
 
-function structured(reply: unknown) {
+export function structured(reply: unknown) {
 	if (reply && typeof reply === 'object' && 'structuredContent' in reply &&
 		reply.structuredContent && typeof reply.structuredContent === 'object') return reply.structuredContent
 }

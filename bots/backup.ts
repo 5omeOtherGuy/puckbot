@@ -208,7 +208,7 @@ export async function repository(project: string, owner: string, username: strin
 	return { projectID: info.id, url: `https://ampcode.com/git/${ref}` }
 }
 
-type DataFile = 'mail.json' | 'team.json'
+type DataFile = 'team.json'
 type Push = (body: string, reason: string, file?: 'bot.json' | DataFile) => Promise<void>
 
 export async function checkout<T>(url: string, use: (raw: string | null, push: Push, read: (file: DataFile) => Promise<string | null>) => Promise<T>) {

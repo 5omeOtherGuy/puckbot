@@ -11,8 +11,8 @@ For example, Editor can queue a proofread and assign a worker. The worker gets t
 | Location | What survives there | What to watch for |
 | --- | --- | --- |
 | Orb SQLite under `.amp/in/orb-backup/bots/` | Per-owner, per-thread records, including routines and run history | Programs in the orb can read these files. Orb backup limits apply. |
-| Optional private Amp Git projects | `bot.json` snapshots, Git inboxes, and shared team data | Git retains deleted content. A snapshot cannot restore chat, active schedules, or worker controls. |
-| Coordinator state directory | Per-thread `inbox.db`, delivery records, timers, and review state | One process locks the directory. Each inbox binds to a specific Amp workload. |
+| Optional private Amp Git projects | `bot.json` snapshots and shared team data | Git retains deleted content. A snapshot cannot restore chat, active schedules, or worker controls. |
+| Coordinator state directory | Per-thread `inbox.db`, peer mail, delivery records, timers, and review state | One process locks the directory. Each inbox binds to a specific Amp workload. |
 
 The plugin writes local changes before syncing a snapshot. A failed push can leave the orb ahead of Git. Check `bot_backup status` before restoring or resolving a conflict.
 

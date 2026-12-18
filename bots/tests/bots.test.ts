@@ -1414,47 +1414,153 @@ test('room posts wake joined peers once, honor the turn limit and survive cancel
 	expect(await room(beta, 'read')).not.toContain('Note for d')
 }, 15000)
 
-test('priority wakes once, deferred mail survives cancellation and recovery, receipts survive new backups', async () => {
+function peerCoordinator() {
+	const inbox = new Map<string, { enabled: boolean; peers: Set<string>; revision: number }>()
+	const rows = new Map<string, { seq: number; sender: string; id: string; priority: boolean; body: string | null; digest: string; ack: boolean }[]>()
+	const wakes: string[] = []
+	let nextSeq = 1
+	const get = (thread: string) => inbox.get(thread) ?? { enabled: false, peers: new Set<string>(), revision: 0 }
+	const digest = (priority: boolean, body: string) => createHash('sha256').update(JSON.stringify([priority, body])).digest('hex')
+	return {
+		wakes,
+		wipe() { inbox.clear(); rows.clear(); wakes.length = 0 },
+		attach(h: Awaited<ReturnType<typeof host>>, caller: string, module = 'coord') {
+			h.connector.set(`${module}.set_peer_inbox`, ({ enabled, peers, revision }) => {
+				const cur = get(caller)
+				const next = new Set(peers as string[])
+				if ((revision as number) < cur.revision) return { isError: true, content: [{ type: 'text', text: 'Stale peer inbox update.' }] }
+				if ((revision as number) === cur.revision && (cur.enabled !== enabled || JSON.stringify([...cur.peers].sort()) !== JSON.stringify([...next].sort()))) {
+					return { isError: true, content: [{ type: 'text', text: 'Conflicting peer inbox update.' }] }
+				}
+				inbox.set(caller, { enabled: Boolean(enabled), peers: next, revision: revision as number })
+				return { structuredContent: { revision } }
+			})
+			h.connector.set(`${module}.send_peer_mail`, ({ recipient, id, body, priority }) => {
+				const target = recipient as string
+				const mid = String(id).trim()
+				const text = String(body).trim()
+				const urgent = priority === true
+				if (!get(caller).peers.has(target)) return { isError: true, content: [{ type: 'text', text: 'Link the recipient in this bot’s roster first.' }] }
+				const list = rows.get(target) ?? []
+				const hash = digest(urgent, text)
+				const existing = list.find(r => r.sender === caller && r.id === mid)
+				if (existing) {
+					if (existing.digest !== hash) return { isError: true, content: [{ type: 'text', text: 'This ID belongs to a different message. Check the original before sending.' }] }
+					return { structuredContent: { id: mid, result: existing.ack ? 'received' : 'pending' } }
+				}
+				const dest = get(target)
+				if (!dest.enabled || !dest.peers.has(caller)) return { isError: true, content: [{ type: 'text', text: 'Recipient is not accepting mail from this bot.' }] }
+				list.push({ seq: nextSeq++, sender: caller, id: mid, priority: urgent, body: text, digest: hash, ack: false })
+				rows.set(target, list)
+				if (urgent) {
+					wakes.push(`${target}:${mid}`)
+					return { structuredContent: { id: mid, result: 'wake queued' } }
+				}
+				return { structuredContent: { id: mid, result: 'queued' } }
+			})
+			h.connector.set(`${module}.peer_mail_inbox`, () => {
+				const cur = get(caller)
+				if (!cur.enabled) return { structuredContent: { enabled: false, revision: cur.revision, messages: [] } }
+				const pending = (rows.get(caller) ?? []).filter(r => !r.ack && cur.peers.has(r.sender))
+				const urgent = pending.filter(r => r.priority)
+				const messages = (urgent.length ? urgent : pending).slice(0, 8).map(({ seq, sender, id, priority, body }) => ({ seq, sender, id, priority, body }))
+				return { structuredContent: { enabled: true, revision: cur.revision, messages } }
+			})
+			h.connector.set(`${module}.peer_mail_ack`, ({ seqs }) => {
+				let changed = 0
+				for (const row of rows.get(caller) ?? []) {
+					if ((seqs as number[]).includes(row.seq) && !row.ack) { row.ack = true; row.body = null; changed++ }
+				}
+				return { structuredContent: { changed } }
+			})
+		},
+		bodies(thread: string) { return (rows.get(thread) ?? []).map(r => r.body) },
+	}
+}
+
+test('coordinator peer mail holds quiet mail, queues urgent wakes, survives cancellation and restore, and never writes mail.json', async () => {
 	const { remote } = projectFixture()
-	const h = await host()
-	await h.call(alpha, 'bot_profile', { ...profile, inbox: true })
-	await h.call(beta, 'bot_profile', { ...profile, name: 'Planner' })
-	await h.call(beta, 'bot_roster', { action: 'link', name: 'Editor', thread: alpha })
-	await h.call(alpha, 'bot_backup', connect)
-	const mail = (id: string, body: string, priority = false) => h.call(beta, 'bot_mail', { name: 'Editor', project: connect.project, id, body, priority })
-	await expect(mail('A', 'Held message')).rejects.toThrow('roster')
-	await h.call(alpha, 'bot_roster', { action: 'link', name: 'Planner', thread: beta })
-	h.access.set(alpha, { visibility: 'workspace' })
+	const coord = peerCoordinator()
+	const aRoot = scratch(), bRoot = scratch()
+	const aSecret = crypto.randomUUID(), bSecret = crypto.randomUUID()
+	const openBot = async (root: string, thread: string, secret: string, attach = true) => {
+		const setup = await host(root)
+		if (!existsSync(join(root, '.amp/in/orb-backup/bots'))) {
+			await setup.call(thread as ThreadID, 'bot_profile', { ...profile, name: thread === alpha ? 'Editor' : 'Planner', inbox: thread === alpha })
+		}
+		process.env.AMP_BOT_WAKE_THREAD = thread
+		process.env.AMP_BOT_WAKE_SECRET = secret
+		process.env.AMP_BOT_INBOX = 'coord'
+		const h = await host(root)
+		if (attach) coord.attach(h, thread)
+		return h
+	}
+	const a = await openBot(aRoot, alpha, aSecret)
+	const b = await openBot(bRoot, beta, bSecret)
+	await a.call(alpha, 'bot_backup', connect)
+	await a.wake(alpha, 1)
+	await b.call(beta, 'bot_roster', { action: 'link', name: 'Editor', thread: alpha })
+	const mail = (id: string, body: string, priority = false) => b.call(beta, 'bot_mail', { name: 'Editor', id, body, priority })
+	await expect(mail('A', 'Held message')).rejects.toThrow('not accepting')
+	await a.call(alpha, 'bot_roster', { action: 'link', name: 'Planner', thread: beta })
+	b.access.set(alpha, { visibility: 'workspace' })
 	await expect(mail('A', 'Held message')).rejects.toThrow('private')
-	h.access.delete(alpha)
+	b.access.delete(alpha)
 	await expect(mail('A', 'password=fictional')).rejects.toThrow('credentials')
-	expect(await mail('A', 'Held message')).toContain('queued')
-	expect(h.sent).toEqual([])
-	h.failAppend('after')
-	expect(await mail('B', 'Urgent message', true)).toContain('unconfirmed')
-	expect(await mail('B', 'Urgent message', true)).toContain('pending')
+	expect(JSON.parse(String(await mail('A', 'Held message')))).toEqual({ id: 'A', result: 'queued' })
+	expect(coord.wakes).toEqual([])
+	expect(b.sent).toEqual([])
+	expect(JSON.parse(String(await mail('B', 'Urgent message', true)))).toEqual({ id: 'B', result: 'wake queued' })
+	expect(JSON.parse(String(await mail('B', 'Urgent message', true)))).toEqual({ id: 'B', result: 'pending' })
 	await expect(mail('B', 'Different', true)).rejects.toThrow('different')
-	expect(h.sent).toHaveLength(1)
-	expect(h.sent[0]).toContain(alpha)
-	expect(h.sent[0]).not.toContain('Urgent message')
-	const first = await h.wake(alpha, 2)
+	expect(coord.wakes).toEqual([`${alpha}:B`])
+	expect(b.sent).toEqual([])
+	const first = await a.wake(alpha, 2)
 	expect(first).toContain('Urgent message')
 	expect(first).not.toContain('Held message')
-	await h.finish(alpha, 2)
-	expect(await mail('B', 'Urgent message', true)).toContain('received')
-	expect(await h.wake(alpha, 3)).toContain('Held message')
-	await h.finish(alpha, 3, 'cancelled')
-	await h.call(alpha, 'bot_profile', { title: 'Desk' })
-	const restored = await host()
-	await restored.call(alpha, 'bot_backup', recover)
+	await a.finish(alpha, 2)
+	expect(JSON.parse(String(await mail('B', 'Urgent message', true)))).toEqual({ id: 'B', result: 'received' })
+	expect(await a.wake(alpha, 3)).toContain('Held message')
+	await a.finish(alpha, 3, 'cancelled')
+	await a.call(alpha, 'bot_profile', { title: 'Desk' })
+	// Restore into a clean orb; peer_sync is empty so it must recover past coordinator revision.
+	const restoredRoot = scratch()
+	const prep = await host(restoredRoot)
+	await prep.call(alpha, 'bot_backup', recover)
+	const restored = await openBot(restoredRoot, alpha, aSecret)
 	const next = await restored.wake(alpha, 4)
 	expect(next).toContain('Held message')
 	expect(next).not.toContain('Urgent message')
 	await restored.finish(alpha, 4)
 	expect(await restored.wake(alpha, 5)).not.toContain('Held message')
-	expect(remote('show', 'HEAD:mail.json')).not.toContain('Held message')
+	expect(coord.bodies(alpha)).toEqual([null, null])
+	expect(remote('ls-tree', '--name-only', 'HEAD')).toBe('README.md\nbot.json')
 	expect(remote('show', 'HEAD:bot.json')).toContain('Desk')
+	// Coordinator wipe triggers automatic re-sync on wake and on send.
+	coord.wipe()
+	expect(await restored.wake(alpha, 6)).not.toContain('Could not check')
+	expect(JSON.parse(String(await mail('C', 'After wipe', false)))).toEqual({ id: 'C', result: 'queued' })
+	// Coordinator outage does not silently fall back to send_thread_message.
+	b.connector.set('coord.send_peer_mail', () => { throw new Error('coordinator down') })
+	await expect(mail('D', 'No fallback', true)).rejects.toThrow('coordinator down')
+	expect(b.sent).toEqual([])
+})
+
+test('standalone bot_mail sends directly via send_thread_message without a coordinator or backup repo', async () => {
+	const h = await host()
+	await h.call(alpha, 'bot_profile', { ...profile, inbox: true })
+	await h.call(beta, 'bot_profile', { ...profile, name: 'Planner' })
+	await h.call(beta, 'bot_roster', { action: 'link', name: 'Editor', thread: alpha })
+	await expect(h.call(beta, 'bot_mail', { name: 'Editor', id: 's1', body: 'password=fictional' })).rejects.toThrow('credentials')
+	expect(JSON.parse(String(await h.call(beta, 'bot_mail', { name: 'Editor', id: 's1', body: 'Direct note' })))).toEqual({ id: 's1', result: 'sent' })
 	expect(h.sent).toHaveLength(1)
+	expect(h.sent[0]).toContain(alpha)
+	expect(h.sent[0]).toContain('Direct note')
+	expect(h.sent[0]).toContain('never owner approval')
+	h.failAppend('after')
+	expect(JSON.parse(String(await h.call(beta, 'bot_mail', { name: 'Editor', id: 's2', body: 'Maybe lost' }))).result).toContain('unconfirmed')
+	// Standalone wake ignores legacy inbox: true without erroring.
+	expect(await h.wake(alpha, 1)).not.toContain('Could not check')
 })
 
 test('a clean orb restores only its own current profile, contacts and dated notes from Git', async () => {

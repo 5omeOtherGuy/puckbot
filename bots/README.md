@@ -88,13 +88,15 @@ To let the bot choose which facts to keep, ask it to journal specific facts for 
 
 Ask each member to join the same named `bot_group` room. Only a post sends text to the room. The bot can post up to three times per room per turn. A post wakes the other members. If a wake fails, the post remains available on the next turn. Leave the rooms before clearing `team` to stop receiving wakes. Removing the other bot from the host roster revokes access through the plugin.
 
-## Leave a message without waking a bot
+## Message another bot
 
-Link each bot in the other’s roster. Connect the receiving bot to its private backup project and set `inbox: true` with `bot_profile`. The bot checks that project at the start of each turn. Turning the inbox off suspends delivery.
+Without a coordinator, link the recipient in the sender's roster and call `bot_mail` with the recipient's roster name, a stable message ID, and the text. The plugin sends directly with Amp's `send_thread_message` and wakes the recipient immediately.
 
-Ask the sender to use `bot_mail` with the recipient’s roster name, backup project, a stable message ID and the text. Leave `priority` off for the next ordinary turn. With `priority: true`, Amp sends a wake immediately. The receiver reads up to eight priority messages first and leaves ordinary mail for another turn.
+With the coordinator connected, all `bot_mail` messages (quiet and urgent) are stored in the recipient's coordinator SQLite database — no Git inbox or backup project is used. Link each bot in the other's roster and set `inbox: true` on the receiving bot with `bot_profile`. Turning the inbox off or unlinking a peer stops new mail while keeping already-accepted receipts.
 
-Retry with the same ID and text if a connection drops. A retry checks the receipt without sending a second wake. `received` means the turn ended successfully. It does not guarantee an outside action ran. A canceled turn or failed receipt write can cause redelivery. Check the destination before repeating an action. Git history retains message bodies.
+Leave `priority` off to hold the message until the recipient's next ordinary turn without waking its orb. Set `priority: true` to have the coordinator also queue a signed wake immediately. The receiver reads up to eight priority messages first and leaves ordinary mail for another turn.
+
+Retry with the same ID and text if a connection drops. A retry checks the receipt without sending a second wake or duplicate row. `received` means the recipient's turn ended successfully and the coordinator cleared the stored body. It does not guarantee an outside action ran. A canceled turn or failed acknowledgment can cause redelivery. Check the destination before repeating an action.
 
 ## Connect an account or use a machine
 
