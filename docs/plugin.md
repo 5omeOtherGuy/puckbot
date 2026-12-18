@@ -14,7 +14,7 @@ The [plugin entry point](../bots/index.ts) registers tools in Amp. Ask for a too
 | `bot_machine` | Check a runner before assigning machine work. | A connected runner does not prove that its isolated guest is online. |
 | `bot_backup` | Connect, sync, check, or restore a private Git snapshot. | Restore needs the original owner and thread and an empty local bot. |
 | `bot_roster` | Reserve a name, link a bot, or resolve a contact. | A pending name can mean that setup stopped after creating a thread. Check before retrying. |
-| `bot_mail` | Leave a message in a bot's Git inbox. | Link both rosters and enable the receiver's inbox. Priority mail requests a wake. |
+| `bot_mail` | Queue mail in Git or the [optional coordinator inbox](../bots/README.md#optional-coordinator-inbox). | Link both rosters and enable the receiver's inbox. Only priority mail requests a wake. |
 | `bot_group` | Join, read, post to, or leave a team room. | Members need the same team project. A post wakes other members. |
 | `bot_routine` | Save a self-contained text job, run it, or inspect history. | The model has no tools or chat history. Configure a wake source separately. |
 | `bot_connect` | Register the bot's encrypted wake endpoint with the coordinator. | Available with wake settings and `AMP_BOT_INBOX`. Requires the configured top-level thread and a saved wake task. |

@@ -223,7 +223,20 @@ export async function repository(project: string, owner: string, username: strin
 type DataFile = 'mail.json' | 'team.json'
 type Push = (body: string, reason: string, file?: 'bot.json' | DataFile) => Promise<void>
 
-export async function checkout<T>(url: string, use: (raw: string | null, push: Push, read: (file: DataFile) => Promise<string | null>) => Promise<T>) {
+function routing(bot: Snapshot, blob: string) {
+	return JSON.stringify({ owner: bot.owner, thread: bot.thread, blob, inbox: !!bot.profile.inbox, team: bot.profile.team,
+		peers: bot.roster.flatMap(c => c.thread ? [c.thread] : []) }) + '\n'
+}
+
+export function peerAccess(raw: string | null, owner: string) {
+	if (!raw) throw new Error('Run bot_backup sync on the receiving bot to publish its roster.')
+	const data: unknown = JSON.parse(raw)
+	if (!record(data) || data.owner !== owner || typeof data.thread !== 'string' || !threadPattern.test(data.thread) ||
+		!Array.isArray(data.peers) || !data.peers.every(id => typeof id === 'string' && threadPattern.test(id))) throw new Error('Invalid peer roster.')
+	return { thread: data.thread, inbox: data.inbox === true, team: data.team, peers: new Set<string>(data.peers) }
+}
+
+export async function checkout<T>(url: string, use: (raw: string | null, push: Push, read: (file: DataFile) => Promise<string | null>) => Promise<T>, peer = false) {
 	const cwd = await mkdtemp(join(tmpdir(), 'amp-bot-'))
 	async function git(...args: string[]) {
 		try {
@@ -232,14 +245,27 @@ export async function checkout<T>(url: string, use: (raw: string | null, push: P
 		} catch { throw new Error(`Git ${args[0]} failed. Check repository access and retry bot_backup sync.`) }
 	}
 	try {
-		await git('clone', '--quiet', '--no-checkout', '--depth=1', '--branch=main', url, '.')
+		await git('clone', '--quiet', '--no-checkout', '--depth=1', '--branch=main', ...(peer ? ['--filter=blob:none'] : []), url, '.')
 		const read = async (file: string) => await git('ls-tree', 'HEAD', '--', file) ? git('show', `HEAD:${file}`) : null
-		return await use(await read('bot.json'), async (body, reason, file = 'bot.json') => {
+		const raw = await read(peer ? 'peers.json' : 'bot.json')
+		if (peer && raw && JSON.parse(raw).blob !== (await git('rev-parse', 'HEAD:bot.json')).trim()) {
+			throw new Error('Stale peer roster. Run bot_backup sync on the receiving bot.')
+		}
+		return await use(raw, async (body, reason, file = 'bot.json') => {
 			await git('read-tree', 'HEAD')
 			await writeFile(join(cwd, file), body, { flag: 'wx', mode: 0o600 })
-			await git('add', '--', file)
-			await git('-c', 'user.name=Amp Bot', '-c', 'user.email=bot@localhost', 'commit', '-qm', `chore(bot): ${reason}`, '--', file)
-			await git('push', '--quiet', 'origin', 'HEAD:refs/heads/main')
+			const files = [file]
+			if (file === 'bot.json') {
+				const access = routing(JSON.parse(body), (await git('hash-object', file)).trim())
+				if (raw === body && await read('peers.json') === access) return
+				await writeFile(join(cwd, 'peers.json'), access, { flag: 'wx', mode: 0o600 })
+				files.push('peers.json')
+			}
+			await git('add', '--', ...files)
+			// A worktree commit fetches missing blobs, including the host's private snapshot.
+			const tree = (await git('write-tree', '--missing-ok')).trim()
+			const commit = await git('-c', 'user.name=Amp Bot', '-c', 'user.email=bot@localhost', 'commit-tree', tree, '-p', 'HEAD', '-m', `chore(bot): ${reason}`)
+			await git('push', '--quiet', 'origin', `${commit.trim()}:refs/heads/main`)
 		}, read)
 	} finally {
 		await rm(cwd, { recursive: true, force: true })
@@ -263,7 +289,7 @@ export async function sync(db: Database, identity: Identity, username: string, p
 			db.run('INSERT OR REPLACE INTO backup VALUES (1, ?, ?, ?, ?)', [project, projectID, remote, digest(body)])
 			return body
 		}).immediate()
-		if (raw !== body) await push(body, reason)
+		await push(body, reason)
 		db.run('UPDATE backup SET synced=pending, pending=NULL WHERE pending=?', [digest(body)])
 		return backupStatus(db, identity)
 	})

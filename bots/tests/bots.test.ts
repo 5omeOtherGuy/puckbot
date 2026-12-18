@@ -20,6 +20,8 @@ beforeEach(() => {
 	delete process.env.AMP_BOT_WAKE_SECRET
 	delete process.env.AMP_BOT_WAKE_THREAD
 	delete process.env.AMP_BOT_INBOX
+	delete process.env.AMP_BOT_PEER_MAIL
+	delete process.env.AMP_BOT_WORKER_PROJECT
 	delete process.env.AMP_BOT_COMPUTERS
 })
 function scratch() {
@@ -31,7 +33,7 @@ afterEach(() => {
 	for (const dispose of disposals.splice(0)) dispose()
 	jest.useRealTimers()
 	setSystemTime()
-	for (const key of ['AMP_ORB', 'AMP_BOT_WAKE_THREAD', 'AMP_BOT_WAKE_SECRET', 'AMP_BOT_INBOX', 'AMP_BOT_COMPUTERS', 'PATH', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_ALLOW_PROTOCOL']) {
+	for (const key of ['AMP_ORB', 'AMP_PROJECT_ID', 'AMP_BOT_WORKER_PROJECT', 'AMP_BOT_WAKE_THREAD', 'AMP_BOT_WAKE_SECRET', 'AMP_BOT_INBOX', 'AMP_BOT_PEER_MAIL', 'AMP_BOT_COMPUTERS', 'PATH', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_ALLOW_PROTOCOL', 'GIT_TRACE_PACKET']) {
 		if (env[key] === undefined) delete process.env[key]
 		else process.env[key] = env[key]
 	}
@@ -596,15 +598,19 @@ test('import keeps one fact per note and removes only unchanged facts from that 
 	await expect(memory({ ...group, values, key: 'bad' })).rejects.toThrow()
 	expect(await read()).toHaveLength(1)
 	const imported = JSON.parse(String(await memory({ ...group, values })))
-	expect(imported.saved).toBe(2)
+	expect(imported.saved).toBe(3)
 	expect(JSON.parse(String(await memory({ ...group, values }))).saved).toBe(0)
-	const [second, first, existing] = await read()
+	const [copy, second, first, existing] = await read()
+	expect(copy.key).not.toBe(existing.key)
+	await expect(memory({ action: 'forget', value: copy.value })).rejects.toThrow('key')
 	expect(first.path).toBe('/bot/workstream/delivery')
+	await memory({ action: 'remember', name: 'Other', type: 'workstream', value: 'Corrected.' })
 	await memory({ action: 'remember', key: second.key, value: 'Corrected.' })
-	for (const removed of [1, 0]) {
+	for (const removed of [2, 0]) {
 		expect(JSON.parse(String(await memory({ ...group, action: 'forget', values }))).removed).toBe(removed)
 	}
-	expect(await read()).toEqual([expect.objectContaining({ value: 'Corrected.' }), existing])
+	expect(await read()).toEqual([expect.objectContaining({ key: second.key, value: 'Corrected.', path: first.path }),
+		expect.objectContaining({ value: 'Corrected.', path: '/bot/workstream/other' }), existing])
 })
 
 test('recall scopes facts before ranking, uses UTC bounds and paginates', async () => {
@@ -631,14 +637,36 @@ test('recall scopes facts before ranking, uses UTC bounds and paginates', async 
 test('older notes remain searchable outside the bounded wake context', async () => {
 	const h = await host()
 	await h.call(alpha, 'bot_profile', profile)
+	await h.call(alpha, 'bot_memory', { action: 'remember', value: 'Café Müller opens Friday.' })
+	await h.call(alpha, 'bot_memory', { action: 'remember', value: 'Muller ordered a cafe sign.' })
 	for (let i = 0; i < 40; i++) {
 		await h.call(alpha, 'bot_memory', { action: 'remember', key: `item-${i}`, value: `note-${i}:` + 'x'.repeat(900) })
 	}
 	const wake = await h.wake(alpha)
 	expect(wake).toContain('note-39:')
 	expect(wake).not.toContain('note-0:')
+	const result = JSON.parse(String(await h.call(alpha, 'bot_memory', { action: 'recall', query: 'cafe muller', limit: 1 })))
+	expect(result.notes[0].value).toBe('Café Müller opens Friday.')
 	expect(await h.call(alpha, 'bot_memory', { action: 'recall', query: 'note-0:' })).toContain('item-0')
 	await expect(h.call(alpha, 'bot_memory', { action: 'remember', key: 'empty', value: '  ' })).rejects.toThrow()
+})
+
+test('the next briefing refreshes changed sections and points to older tasks', async () => {
+	const h = await host()
+	await h.call(alpha, 'bot_profile', profile)
+	h.windows.set(alpha, 'start')
+	for (let i = 0; i < 13; i++) await h.call(alpha, 'bot_task', { action: 'create', body: `Proof ${i}` })
+	const first = await h.wake(alpha, 1)
+	expect(first).toContain('"more":true')
+	expect(first).not.toContain('Proof 0')
+	expect(await h.call(alpha, 'bot_task', { action: 'list' })).toContain('Proof 0')
+	await h.finish(alpha, 1)
+	await h.call(alpha, 'bot_task', { action: 'update', key: 'E-13', version: 1, body: 'Latest proof' })
+	const next = await h.wake(alpha, 2)
+	expect(next).toContain('Latest proof')
+	expect(next).not.toContain('Recent notes')
+	await h.finish(alpha, 2)
+	expect(await h.wake(alpha, 3)).toBeUndefined()
 })
 
 test('two concurrent edits leave one winner and return the current task to the stale writer', async () => {
@@ -1048,24 +1076,28 @@ function projectFixture() {
 	git('-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'init', '--', 'README.md')
 	git('clone', '-q', '--bare', '.', 'remote.git')
 	const remote = (...args: string[]) => git('--git-dir=remote.git', ...args)
+	remote('config', 'uploadpack.allowFilter', 'true')
 	return { metadata, remote, hook: join(cwd, 'remote.git/hooks/pre-receive') }
 }
 
-test('a separate worker only uses the verified project and reports once, including after a lost watch', async () => {
+test('a separate worker refuses the parent and backup projects and reports once after a lost watch', async () => {
 	const { metadata } = projectFixture()
 	const root = scratch()
 	const h = await host(root)
 	await h.call(alpha, 'bot_profile', profile)
 	await h.call(alpha, 'bot_task', { action: 'create', body: 'Calculate' })
 	const start = { action: 'start', executor: 'orb', key: 'E-1', version: 1, prompt: 'Compute 3+8' }
-	await expect(h.call(alpha, 'bot_worker', start)).rejects.toThrow('project')
+	await expect(h.call(alpha, 'bot_worker', start)).rejects.toThrow('AMP_BOT_WORKER_PROJECT')
+	process.env.AMP_BOT_WORKER_PROJECT = connect.project
+	process.env.AMP_PROJECT_ID = 'project-id'
+	await expect(h.call(alpha, 'bot_worker', start)).rejects.toThrow('separate')
+	process.env.AMP_PROJECT_ID = 'parent'
 	await h.call(alpha, 'bot_backup', connect)
-	metadata({ id: 'replacement' })
-	await expect(h.call(alpha, 'bot_worker', start)).rejects.toThrow('changed')
+	await expect(h.call(alpha, 'bot_worker', start)).rejects.toThrow('separate')
 	expect(h.requests).toHaveLength(0)
-	metadata()
+	metadata({ id: 'isolated' })
 	await h.call(alpha, 'bot_worker', start)
-	expect(h.requests).toMatchObject([{ options: { executor: 'orb', project: 'project-id', visibility: 'private', parentThreadID: alpha } }])
+	expect(h.requests).toMatchObject([{ options: { executor: 'orb', project: 'isolated', visibility: 'private', parentThreadID: alpha } }])
 	h.transcript.set(beta, [h.sent[0], '11'])
 	h.access.set(beta, { visibility: 'workspace' })
 	h.reply.resolve()
@@ -1278,7 +1310,15 @@ test('shared facts require mutual links, remain separate from private notes and 
 	const read = () => h.call(beta, 'bot_memory', { action: 'recall', path: '/me/profile' })
 	await expect(read()).rejects.toThrow('link')
 	await h.call(alpha, 'bot_roster', { action: 'link', name: 'Planner', thread: beta })
+	const trace = join(scratch(), 'packets')
+	process.env.GIT_TRACE_PACKET = trace
 	expect(await read()).toContain('Shared fact.')
+	delete process.env.GIT_TRACE_PACKET
+	const packets = readFileSync(trace, 'utf8')
+	expect(packets).toContain('filter blob:none')
+	expect(packets).toContain('want ' + remote('rev-parse', 'HEAD:team.json'))
+	expect(packets).not.toContain('want ' + remote('rev-parse', 'HEAD:bot.json'))
+	expect(remote('show', 'HEAD:peers.json')).not.toContain('Private detail.')
 	expect(await h.wake(beta)).toContain('Shared fact.')
 	expect(await h.wake(beta)).not.toContain('Private detail.')
 	expect(remote('show', 'HEAD:team.json')).not.toContain('Private detail.')
@@ -1446,6 +1486,34 @@ test('room posts wake joined peers once, honor the turn limit and survive cancel
 	expect(await room(beta, 'read')).not.toContain('Note for d')
 }, 15000)
 
+test('coordinator mail never falls back to Git and acknowledges only completed turns', async () => {
+	const root = scratch()
+	await (await host(root)).call(alpha, 'bot_profile', { ...profile, inbox: true })
+	process.env.AMP_BOT_WAKE_THREAD = alpha
+	process.env.AMP_BOT_WAKE_SECRET = crypto.randomUUID()
+	process.env.AMP_BOT_INBOX = 'coord'
+	process.env.AMP_BOT_PEER_MAIL = 'coordinator'
+	const h = await host(root)
+	h.connector.set('coord.set_peer_inbox', ({ revision }) => ({ structuredContent: { revision } }))
+	await h.call(alpha, 'bot_roster', { action: 'link', name: 'Planner', thread: beta })
+	const send = () => h.call(alpha, 'bot_mail', { name: 'Planner', body: 'Proof', id: 'q1' })
+	h.connector.set('coord.send_peer_mail', () => { throw new Error('offline') })
+	await expect(send()).rejects.toThrow('offline')
+	h.connector.set('coord.send_peer_mail', ({ id, priority }) => ({ structuredContent: { id, result: priority ? 'wake queued' : 'queued' } }))
+	expect(JSON.parse(String(await send()))).toEqual({ id: 'q1', result: 'queued' })
+	expect(h.sent).toEqual([])
+	const acks: unknown[] = []
+	h.connector.set('coord.peer_mail_ack', ({ seqs }) => { acks.push(seqs); return { structuredContent: { changed: 1 } } })
+	h.connector.set('coord.peer_mail_inbox', () => ({ structuredContent: { enabled: true, revision: 2,
+		messages: [{ sender: beta, seq: 7, id: 'm1', priority: true, body: 'Peer update' }] } }))
+	expect(await h.wake(alpha, 1)).toContain('Peer update')
+	await h.finish(alpha, 1, 'cancelled')
+	expect(acks).toEqual([])
+	expect(await h.wake(alpha, 2)).toContain('Peer update')
+	await h.finish(alpha, 2)
+	expect(acks).toEqual([[7]])
+})
+
 test('priority wakes once, deferred mail survives cancellation and recovery, receipts survive new backups', async () => {
 	const { remote } = projectFixture()
 	const h = await host()
@@ -1460,7 +1528,13 @@ test('priority wakes once, deferred mail survives cancellation and recovery, rec
 	await expect(mail('A', 'Held message')).rejects.toThrow('private')
 	h.access.delete(alpha)
 	await expect(mail('A', 'password=fictional')).rejects.toThrow('credentials')
+	const trace = join(scratch(), 'packets')
+	process.env.GIT_TRACE_PACKET = trace
 	expect(await mail('A', 'Held message')).toContain('queued')
+	delete process.env.GIT_TRACE_PACKET
+	const packets = readFileSync(trace, 'utf8')
+	expect(packets).toContain('want ' + remote('rev-parse', 'HEAD:peers.json'))
+	expect(packets).not.toContain('want ' + remote('rev-parse', 'HEAD:bot.json'))
 	expect(h.sent).toEqual([])
 	h.failAppend('after')
 	expect(await mail('B', 'Urgent message', true)).toContain('unconfirmed')
@@ -1505,7 +1579,7 @@ test('a clean orb restores only its own current profile, contacts and dated note
 	const head = remote('rev-parse', 'HEAD')
 	await h.call(alpha, 'bot_backup', { action: 'sync' })
 	expect(remote('rev-parse', 'HEAD')).toBe(head)
-	expect(remote('ls-tree', '--name-only', 'HEAD')).toBe('README.md\nbot.json')
+	expect(remote('ls-tree', '--name-only', 'HEAD')).toBe('README.md\nbot.json\npeers.json')
 	expect(remote('show', 'HEAD:bot.json')).not.toContain('Tuesday')
 	expect(remote('show', 'HEAD^:bot.json')).toContain('Tuesday')
 	const empty = await host()

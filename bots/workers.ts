@@ -237,16 +237,17 @@ export async function worker(amp: PluginAPI, db: Database, ctx: PluginToolContex
 	if (page && (!pageRevision || job && pageRevision !== job.pageRevision)) throw new Error('Assigned page is missing or changed. Start a new assignment.')
 	let child
 	if (action === 'start' && !task.worker && task.status === 'unstarted') {
+		let project: string | undefined
 		if (executor === 'orb') {
-			const link = binding(db)
+			const name = process.env.AMP_BOT_WORKER_PROJECT
 			const user = amp.system.user
-			if (!link || !user?.username) throw new Error('Connect a private bot project first.')
-			const { projectID } = await repository(link.project, user.id, user.username)
-			if (projectID !== link.projectID) throw new Error('The connected project changed.')
-			child = await agent.createThread({ parentThreadID, executor, project: projectID, visibility: 'private' })
-		} else {
-			child = await agent.createThread({ parentThreadID, executor, visibility: 'private' })
+			if (!name || !user?.username) throw new Error('Set AMP_BOT_WORKER_PROJECT to a separate private project without secrets.')
+			project = (await repository(name, user.id, user.username)).projectID
+			if (!project || project === process.env.AMP_PROJECT_ID || project === binding(db)?.projectID) {
+				throw new Error('Use a worker project separate from the parent and its backup.')
+			}
 		}
+		child = await agent.createThread({ parentThreadID, executor, visibility: 'private', project })
 	} else if (action === 'resume' && job && task.status === 'review' && job.phase === 'done') {
 		child = amp.threads.get(job.id)
 		if (await child.state.get() !== 'idle') throw new Error('Worker has not finished.')

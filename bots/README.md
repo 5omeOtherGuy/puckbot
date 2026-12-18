@@ -8,7 +8,7 @@ Use a separate private Amp-hosted orb thread for each bot. The plugin checks tha
 2. Ask Amp: “Use `bot_profile` to name this bot Editor. Review drafts in German. Use the editorial calendar. Name the thread Editor.”
 3. Send another message: “Remember that the print deadline is Friday.” Ask which notes it saved. Ask it to correct the deadline or forget it. For a lasting rule, ask it to update the profile instead.
 
-`bot_profile` with no arguments reads the profile. An edit returns the updated instructions in the current conversation. Each bot sends its profile, eight most recently written notes, and open task summaries once per conversation window (at start and again after Amp summarizes the thread), then sends only changed profile or wake guidance and new inbox, group, or warning updates on later turns. The model decides what to save unless you ask explicitly.
+`bot_profile` with no arguments reads the profile. An edit returns the updated instructions in the current conversation. At the start and after Amp summarizes the thread, the bot gets its profile, eight recent notes and up to twelve open tasks. Later turns refresh only changed sections and deliver new messages and warnings. Ask for `bot_task list` or `bot_memory recall` to look further back.
 
 ## Open bot details
 
@@ -18,7 +18,7 @@ Edit the profile, default time zone and update preferences here. Change instruct
 
 ## Find or correct a fact
 
-Ask the bot to remember one fact at a time. `bot_memory` returns a key. Repeating the same text returns the existing key without changing the date. The bot flags similar punctuation and wording in the same folder. It keeps both versions unless you reuse a key. Forget accepts either the key or the exact text. Earlier messages and tool results remain.
+Ask the bot to remember one fact at a time. `bot_memory` returns a key. Repeating the same text in the same folder returns the existing key without changing the date. Different workstreams can keep identical facts. The bot flags similar wording in the same folder. Forget by key if the text matches several notes. Earlier messages and tool results remain.
 
 For example, ask: “Remember that the Print deadline workstream needs a cover by Friday.” To find it later, ask for facts under `/bot/workstream/print-deadline`. The bot can also group facts by person, place, organization or behavior. These notes stay private to the bot. Behavior notes do not override the profile.
 
@@ -46,7 +46,7 @@ Each assignment includes the parent bot’s name, title, and instructions. Keep 
 
 To let a worker edit a page, give it the existing page name in `page` when it starts. This worker runs in the same orb. Its only tool reads and edits the assigned page. Edits take effect immediately. Changing or deleting the page yourself cuts off access. The bot backs up edits on its next wake if you connected a backup.
 
-Workers share the bot's orb by default. To run a text worker in a separate orb, connect the bot's private backup project first, then ask for `executor: orb` on start. The new orb uses that project's settings and may cost extra. The worker still has no tools. If the parent misses the reply, check the task on its next turn. Inspect the child thread before retrying an unconfirmed job.
+Workers share the bot's orb by default. For separate cloud workers, set `AMP_BOT_WORKER_PROJECT` to the name of a private personal Amp project such as `bot-workers`. Keep it empty and free of secrets. One project can serve multiple bots. New `executor: orb` jobs refuse the parent's project and its backup. Start fresh jobs instead of resuming old workers that ran in a bot project. Separate orbs may cost extra.
 
 After four minutes without a result, the plugin tries to wake the parent once. It leaves the worker running. If the orb sleeps or the wake fails, the bot sees overdue tasks on its next turn. Resuming a finished worker starts a new four-minute timer.
 
@@ -90,11 +90,17 @@ Ask each member to join the same named `bot_group` room. Only a post sends text 
 
 ## Leave a message without waking a bot
 
+After updating, run `bot_backup sync` on each Git inbox or team host before using it. This publishes `peers.json` alongside the snapshot so peers can check links without downloading private notes. A stale roster stops delivery until the host syncs again.
+
 Link each bot in the other’s roster. Connect the receiving bot to its private backup project and set `inbox: true` with `bot_profile`. The bot checks that project at the start of each turn. Turning the inbox off suspends delivery.
 
 Ask the sender to use `bot_mail` with the recipient’s roster name, backup project, a stable message ID and the text. Leave `priority` off for the next ordinary turn. With `priority: true`, Amp sends a wake immediately. The receiver reads up to eight priority messages first and leaves ordinary mail for another turn.
 
 Retry with the same ID and text if a connection drops. A retry checks the receipt without sending a second wake. `received` means the turn ended successfully. It does not guarantee an outside action ran. A canceled turn or failed receipt write can cause redelivery. Check the destination before repeating an action. Git history retains message bodies.
+
+### Optional coordinator inbox
+
+Use this only when the signed inbox supports `set_peer_inbox`, `send_peer_mail`, `peer_mail_inbox` and `peer_mail_ack`. Pause sends and drain pending Git mail first. Set `AMP_BOT_PEER_MAIL=coordinator` on both bots, reload the plugin and run `bot_connect` on each. Keep mutual links and enable the receiving inbox. Omit `project` from `bot_mail`. The coordinator stores both priorities, wakes only for urgent mail and clears message bodies on acknowledgment. If it is unavailable, retry with the same ID. The plugin never switches transports on error. Drain the queue before switching back.
 
 ## Connect an account or use a machine
 
@@ -171,5 +177,7 @@ Discarding a draft on the owner desk never wakes the bot or starts a review rout
 Check that the thread is unarchived, the plugin is loaded, and the profile is readable. The plugin keeps one SQLite database per owner and thread under `.amp/in/orb-backup/bots/`. Amp-hosted orbs [restore this directory subject to the backup limit](https://ampcode.com/docs/orbs/sizes-and-costs#what-is-saved-when-an-orb-is-replaced). Self-hosted orbs need separate storage. A replacement can lose browser sessions and installed apps. Verify each account again.
 
 If the original thread has no local bot, ask: “Use `bot_backup restore` with `bot-editor` before creating a profile.” Restore checks the owner and thread ID. It refuses to overwrite existing data. Check the profile, contacts and notes on the next turn. Reload the plugin if the bot uses a webhook.
+
+An older copy can bring back corrected or forgotten notes. Compare it with the latest saved state before resuming work. Git backups list routines for display only. Restore does not recreate them, and the next save removes those summaries. Check external schedules, prior deliveries and outstanding approvals before recreating any routine.
 
 Run `bun test bots` from the plugin repository for the offline contract tests. They use temporary SQLite databases, local Git repositories and simulated Amp metadata, thread messages and webhooks. They fail if the plugin asks for confirmation. They do not start a billable routine or use a personal account.

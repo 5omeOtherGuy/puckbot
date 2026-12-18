@@ -2,8 +2,9 @@ import type { Database } from 'bun:sqlite'
 import { pullRequest, taskStatus, text, threadPattern, type Task } from './backup.ts'
 
 export function openTasks(db: Database) {
-	return db.query(`SELECT key, version, status, substr(body, 1, min(160, instr(body || char(10), char(10)) - 1)) AS summary
-		FROM tasks WHERE status IN ('unstarted', 'started', 'review') ORDER BY id DESC LIMIT 12`).all()
+	const rows = db.query(`SELECT key, version, status, substr(body, 1, min(160, instr(body || char(10), char(10)) - 1)) AS summary
+		FROM tasks WHERE status IN ('unstarted', 'started', 'review') ORDER BY id DESC LIMIT 13`).all()
+	return { tasks: rows.slice(0, 12), more: rows.length > 12 }
 }
 
 async function merged(pr: string, signal: AbortSignal) {

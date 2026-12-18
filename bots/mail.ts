@@ -1,7 +1,7 @@
 import type { PluginTools } from '@ampcode/plugin'
 import type { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
-import { binding, checkContent, checkout, parseSnapshot, repository, text, threadPattern } from './backup.ts'
+import { binding, checkContent, checkout, peerAccess, repository, text, threadPattern } from './backup.ts'
 
 type Address = { owner: string; username: string; thread: string; project: string; projectID?: string }
 type Letter = { sender: string; id: string; priority: boolean; body: string; digest: string }
@@ -43,17 +43,15 @@ async function mailbox<T>(address: Address, use: (mail: Envelope[], peers: Set<s
 	const remote = await repository(project, owner, username)
 	if (address.projectID && address.projectID !== remote.projectID) throw new Error('The inbox project changed.')
 	return checkout(remote.url, async (raw, push, read) => {
-		if (!raw) throw new Error('Connect the receiving bot to its backup project first.')
-		const bot = parseSnapshot(raw, { owner, thread })
-		if (!bot.profile.inbox) throw new Error('The receiving bot has not enabled its inbox.')
+		const bot = peerAccess(raw, owner)
+		if (bot.thread !== thread || !bot.inbox) throw new Error('The receiving bot has not enabled its inbox here.')
 		const mail = parseMail(await read('mail.json'), thread)
-		const peers = new Set(bot.roster.flatMap(contact => contact.thread ? [contact.thread] : []))
-		return use(mail, peers, async () => {
+		return use(mail, bot.peers, async () => {
 			const body = JSON.stringify({ thread, mail }, null, 2) + '\n'
 			checkContent(body)
 			await push(body, 'update bot inbox', 'mail.json')
 		})
-	})
+	}, true)
 }
 
 export async function send(address: Address, sender: string, input: Record<string, unknown>, tools: PluginTools, signal: AbortSignal) {

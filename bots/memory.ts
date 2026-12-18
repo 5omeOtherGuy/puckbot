@@ -45,11 +45,11 @@ export function remember(db: Database, input: Record<string, unknown>) {
 	const path = factPath(input)
 	const key = input.key === undefined ? randomBytes(8).toString('hex') : text(input.key, 'key', 100)
 	return db.transaction(() => {
-		const duplicate = db.query<{ key: string }, [string]>('SELECT key FROM notes WHERE value=? LIMIT 1').get(value)
-		if (duplicate) return { saved: false, key: duplicate.key }
 		const existing = input.key === undefined ? null : db.query<{ path: string | null }, [string]>('SELECT path FROM notes WHERE key=?').get(key)
-		if (existing) db.run('DELETE FROM notes WHERE key=?', [key])
 		const folder = path ?? existing?.path ?? null
+		const duplicate = db.query<{ key: string }, [string | null, string]>('SELECT key FROM notes WHERE path IS ? AND value=? LIMIT 1').get(folder, value)
+		if (duplicate) return { saved: false, key: duplicate.key }
+		if (existing) db.run('DELETE FROM notes WHERE key=?', [key])
 		const phrase = wording(value)
 		const near = phrase && db.query<Pick<Note, 'key' | 'value'>, [string | null]>('SELECT key, value FROM notes WHERE path IS ?').all(folder)
 			.find(note => wording(note.value) === phrase)?.key
@@ -64,9 +64,13 @@ export function forget(db: Database, input: Record<string, unknown>) {
 	const value = text(input.value, 'value', 1000)
 	return db.transaction(() => {
 		const matches = db.query('SELECT key FROM notes WHERE value=? LIMIT 2').all(value)
-		if (matches.length > 1) throw new Error('Multiple older notes match. Forget one by key.')
+		if (matches.length > 1) throw new Error('Multiple notes match. Forget one by key.')
 		return db.run('DELETE FROM notes WHERE value=?', [value]).changes
 	}).immediate()
+}
+
+function searchable(value: string) {
+	return value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
 }
 
 function date(value: unknown) {
@@ -98,7 +102,7 @@ export function recall(db: Database, input: Record<string, unknown>) {
 	const before = date(input.before)
 	const within = input.within === undefined ? null : text(input.within, 'within', 300)
 	const path = input.path === undefined ? null : text(input.path, 'path', 300)
-	const query = input.query === undefined ? '' : text(input.query, 'query', 200).toLowerCase()
+	const query = input.query === undefined ? '' : searchable(text(input.query, 'query', 200))
 	const candidates = db.query<Note, [string | null, string | null]>(`
 		SELECT * FROM notes WHERE (?1 IS NULL OR updated >= ?1)
 		AND (?2 IS NULL OR updated < ?2) ORDER BY id DESC`).all(after, before).map(fact).filter(n =>
@@ -106,13 +110,13 @@ export function recall(db: Database, input: Record<string, unknown>) {
 	if (!query) return { notes: candidates.slice(offset, offset + limit), searched: candidates.length, next: candidates.length > offset + limit ? offset + limit : null }
 	const words = new Set(query.match(/[\p{L}\p{N}]+/gu))
 	const ranked = candidates.map(note => {
-		const source = `${note.key}\n${note.path}\n${note.value}${'origin' in note && note.origin ? '\nsaved by a dream' : ''}`.toLowerCase()
+		const source = searchable(`${note.key}\n${note.path}\n${note.value}${'origin' in note && note.origin ? '\nsaved by a dream' : ''}`)
 		const terms = new Set(source.match(/[\p{L}\p{N}]+/gu))
 		let score = 0
 		for (const word of words) if (terms.has(word)) score++
 		return { note, score, literal: source.includes(query) }
 	})
-	const overlap = ranked.some(row => row.score > 0)
-	const matches = ranked.filter(row => overlap ? row.score > 0 : row.literal).sort((a, b) => b.score - a.score)
+	const matches = ranked.filter(row => row.literal || row.score > 0)
+		.sort((a, b) => Number(b.literal) - Number(a.literal) || b.score - a.score)
 	return { notes: matches.slice(offset, offset + limit).map(row => row.note), searched: candidates.length, next: matches.length > offset + limit ? offset + limit : null }
 }

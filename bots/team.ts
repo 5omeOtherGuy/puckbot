@@ -1,6 +1,6 @@
 import type { PluginAI, PluginTools, ThreadID } from '@ampcode/plugin'
 import { Database } from 'bun:sqlite'
-import { checkContent, checkout, parseSnapshot, profile, repository, text, threadPattern, type Note } from './backup.ts'
+import { checkContent, checkout, peerAccess, profile, repository, text, threadPattern, type Note } from './backup.ts'
 import { forget, recall, recentNotes, remember } from './memory.ts'
 
 type Post = { id: string; sender: string; turn: string; body: string; recipients: string[] }
@@ -31,11 +31,9 @@ export async function team<T>(db: Database, address: Address, check: Check, use:
 	const { owner, username, thread, project } = address
 	const remote = await repository(project, owner, username)
 	return checkout(remote.url, async (raw, push, read) => {
-		if (!raw) throw new Error('Connect the team host to its own backup first.')
-		const host = member(JSON.parse(raw).thread)
-		const bot = parseSnapshot(raw, { owner, thread: host })
-		const allowed = new Set([host, ...bot.roster.flatMap(c => c.thread ? [c.thread] : [])])
-		if (bot.profile.team !== project || !allowed.has(thread) || (host !== thread && !db.query('SELECT 1 FROM roster WHERE thread=?').get(host))) {
+		const { thread: host, peers: allowed, team } = peerAccess(raw, owner)
+		allowed.add(host)
+		if (team !== project || !allowed.has(thread) || (host !== thread && !db.query('SELECT 1 FROM roster WHERE thread=?').get(host))) {
 			throw new Error('Both bots must link one another and opt into the same team project.')
 		}
 		if (host !== thread) await check(host)
@@ -75,7 +73,7 @@ export async function team<T>(db: Database, address: Address, check: Check, use:
 			await push(after, 'update shared facts and groups', 'team.json')
 		}
 		return result
-	})
+	}, true)
 }
 
 export function sharedNotes(db: Database, thread: string, input: Record<string, unknown>) {
