@@ -9,8 +9,10 @@ export type Message =
 	| { kind: 'to'; thread: string; at: string }
 	// A schedule or plugin woke the bot.
 	| { kind: 'wake'; text: string; at: string }
+	// The bot created a routine; the text is its name.
+	| { kind: 'routine'; text: string; at: string }
 
-type Block = { type: string; text?: string; input?: unknown; run?: { status: string; result?: unknown } }
+type Block = { type: string; text?: string; name?: string; input?: unknown; run?: { status: string; result?: unknown } }
 type Raw = { role: 'user' | 'assistant'; createdAt?: string; content: Block[]; state?: { type?: string }; meta?: Record<string, unknown> }
 export type Thread = {
 	updatedAt?: string; messages: Raw[]; pinned?: boolean; title?: string
@@ -50,6 +52,8 @@ export function parse(thread: Thread, self: string, bots: string[]) {
 			const text = block.type === 'text' ? shown(block.text ?? '') : ''
 			if (text && !quiet) messages.push({ kind: 'bot', text, at })
 			if (block.type !== 'tool_use') continue
+			const call = (block.input ?? {}) as { action?: unknown; name?: unknown }
+			if (block.name?.endsWith('bot_routine') && call.action === 'create' && typeof call.name === 'string') messages.push({ kind: 'routine', text: call.name, at })
 			const input = JSON.stringify(block.input ?? '')
 			for (const bot of bots) {
 				const last = messages.at(-1)
