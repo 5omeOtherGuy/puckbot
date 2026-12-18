@@ -34,9 +34,9 @@ export function parse(thread: Thread, self: string, bots: string[]) {
 			const text = raw.content.find(block => block.type === 'text')?.text?.trim()
 			if (!text) continue
 			if (raw === thread.messages[0] && text.startsWith(`${SETUP}\n`)) continue
-			quiet = text.startsWith(EDIT)
+			quiet = text.startsWith(EDIT) || text.startsWith(ROUTINE_EDIT)
 			if (quiet) {
-				messages.push({ kind: 'wake', text: 'Profile changed in PuckBot', at })
+				messages.push({ kind: 'wake', text: text.startsWith(EDIT) ? 'Profile changed in PuckBot' : 'Routine changed in PuckBot', at })
 			} else if (typeof meta.fromExecutorThreadID === 'string' && meta.fromExecutorThreadID !== self) {
 				messages.push({ kind: 'from', thread: meta.fromExecutorThreadID, text, at })
 			} else if (meta.fromAutomation) {
@@ -70,6 +70,7 @@ export function parse(thread: Thread, self: string, bots: string[]) {
 
 // The start of a profile edit sent from the details pane.
 export const EDIT = 'PuckBot profile edit.'
+export const ROUTINE_EDIT = 'PuckBot routine edit.'
 
 // The reply as Amp shows it: Amp turns a closing <suggested-replies> block into buttons and hides it.
 export function shown(text: string) {

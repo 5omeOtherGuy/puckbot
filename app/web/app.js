@@ -300,7 +300,7 @@ function renderChat() {
 	for (const job of chat.jobs.values()) {
 		if (job.edit) {
 			items.push(el('li', { className: `line${job.error ? ' error' : job.state === 'done' ? '' : ' thinking'}`,
-				textContent: job.error ? `Couldn't change the profile: ${job.error}` : job.state === 'done' ? 'Profile changed in PuckBot' : `${b.name} is saving a profile change` }))
+				textContent: job.error ? `Couldn't change the ${job.edit}: ${job.error}` : job.state === 'done' ? `${job.edit === 'routine' ? 'Routine' : 'Profile'} changed in PuckBot` : `${b.name} is saving a ${job.edit} change` }))
 			continue
 		}
 		items.push(...bubble({ kind: 'me', text: job.text }, b))
@@ -361,6 +361,27 @@ function startEdit(b) {
 	name.focus()
 }
 
+// When a routine runs, in words for the common cron shapes, such as "Weekdays at 9:00".
+function runsWhen(r) {
+	if (r.trigger) return r.trigger.startsWith('inbox:') ? 'When new mail or events arrive' : 'When an event arrives'
+	const [min, hour, day, month, week] = (r.cron ?? '').split(' ')
+	const zone = r.zone && r.zone !== Intl.DateTimeFormat().resolvedOptions().timeZone ? ` (${r.zone})` : ''
+	const at = /^\d+$/.test(min) && /^\d+$/.test(hour) ? ` at ${hour}:${min.padStart(2, '0')}` : ''
+	const days = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays']
+	if (/^\*\/\d+$/.test(min) && hour === '*' && day === '*' && month === '*' && week === '*') return `Every ${min.slice(2)} minutes`
+	if (/^\d+$/.test(min) && hour === '*' && day === '*' && month === '*' && week === '*') return 'Every hour'
+	if (/^\d+$/.test(min) && /^\*\/\d+$/.test(hour) && day === '*' && month === '*' && week === '*') return `Every ${hour.slice(2)} hours`
+	if (at && day === '*' && month === '*') {
+		if (week === '*') return `Every day${at}${zone}`
+		if (week === '1-5') return `Weekdays${at}${zone}`
+		if (/^[0-7](,[0-7])*$/.test(week)) return `${week.split(',').map(n => days[n]).join(', ')}${at}${zone}`
+	}
+	if (at && /^\d+$/.test(day) && /^\d+$/.test(month) && week === '*') {
+		return `${new Date(2000, month - 1, day).toLocaleDateString([], { month: 'short', day: 'numeric' })}${at}${zone}`
+	}
+	return r.cron ? `${r.cron}${zone}` : ''
+}
+
 function renderDetails() {
 	const pane = $('details')
 	pane.hidden = !state.details
@@ -384,7 +405,30 @@ function renderDetails() {
 	if (editForm?.dataset.bot !== b.id) editForm = null
 	if (editForm) sections.push(editForm)
 	if (tab === 'Activity') {
-		sections.push(el('h4', { textContent: 'Puck' }),
+		// Grok Bot's order: routines, then the bot's computer. Routines come from the backup, so a
+		// bot whose plugin doesn't list them yet looks like a bot without any.
+		const clock = () => svg('M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2')
+		const routines = d?.routines ?? []
+		const flip = async (r, enabled) => {
+			const response = await fetch(`/api/${b.id}/routine`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-puckbot': '1' }, body: JSON.stringify({ id: r.id, enabled }) }).catch(() => null)
+			info[b.id] = { ...info[b.id], ...(response?.ok ? { saving: (await response.json()).id, routineError: '' } : { routineError: `Couldn't send the change to ${b.name}.` }) }
+			renderDetails()
+		}
+		const awake = b.working || chats[b.id]?.working
+		sections.push(el('h4', { textContent: 'Routines' }),
+			el('div', { className: 'group routines' }, ...(routines.length
+				? routines.map(r => {
+					const on = r.state === 'enabled'
+					return el('div', { className: 'item' }, el('span', { className: 'chip' }, clock()), el('div', {}, r.name, el('small', { textContent: `${runsWhen(r)}${on ? '' : ' · Paused'}` })),
+						el('button', { className: `toggle${on ? ' on' : ''}`, role: 'switch', ariaChecked: String(on), ariaLabel: `${r.name} on`, disabled: !!data?.saving, onclick: () => flip(r, !on) }))
+				})
+				: [el('div', { className: 'item' }, el('span', { className: 'chip' }, clock()), el('div', {}, 'No routines yet', el('small', { textContent: `Ask ${b.name} in chat to create one` })))])),
+			...(data?.routineError ? [el('p', { className: 'error', role: 'alert', textContent: data.routineError })] : []),
+			el('h4', { textContent: 'Computer' }),
+			el('div', { className: 'group' }, el('div', { className: 'item' },
+				el('div', {}, "Bot's computer", el('small', { textContent: [awake ? 'Awake' : 'Asleep', data?.size].filter(Boolean).join(' · ') })),
+				el('span', { className: `screen${awake ? ' awake' : ''}`, ariaHidden: 'true' }, puck(b)))),
+			el('h4', { textContent: 'Puck' }),
 			el('div', { className: 'group pucks' }, ...Object.keys(PUCKS).map(id => {
 				const option = el('button', { title: id, ariaLabel: id, onclick: () => { choosePuck(b, id); render() } }, puck({ puck: id }))
 				option.setAttribute('aria-pressed', String(id === current))
@@ -412,7 +456,7 @@ function renderDetails() {
 	const note = !data?.loaded ? 'Loading from the backup'
 		: !data.connected ? `Ask ${b.name} to connect a private project with bot_backup. Then use Add a bot → Use an existing bot thread instead to enter this thread ID and the backup URL.`
 		: data.error && !d ? `Couldn't read the backup: ${data.error}`
-		: `From the backup ${b.name} saved ${when(d.saved)}. Routines and the bot's computer show here once PuckBot can read them.`
+		: `From the backup ${b.name} saved ${when(d.saved)}.`
 	const focused = document.activeElement
 	pane.replaceChildren(
 		el('button', { className: 'round manage-open', ariaLabel: 'Manage', title: 'Manage', onclick: () => openManage() }, svg(ICONS.gear)),
