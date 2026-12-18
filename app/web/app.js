@@ -465,6 +465,173 @@ function renderDetails() {
 	if (focused?.isConnected && focused !== document.activeElement) focused.focus({ preventScroll: true })
 }
 
+// Connect apps: Grok Bot's plugin catalog, filled with what the bots use through Amp: remote MCP
+// servers as connectors, and Amp plugins and skills, shown as Pucks. The server never sends
+// account names. Connect, Reconnect and new connectors open Amp's own pages; Uninstall waits.
+const AMP_SETTINGS = 'https://ampcode.com/settings'
+const apps = { page: 'top', key: null, query: '', chip: 'All', more: {}, data: null, tools: {} }
+const CATEGORIES = { linear: 'Productivity', deepwiki: 'Developer tools' }
+const plural = (n, word) => n ? `${n} ${word}${n === 1 ? '' : 's'}` : ''
+function appList() {
+	const d = apps.data
+	if (!d) return []
+	const skills = (list, more = []) => [plural(more[0], 'tool'), plural(more[1], 'command'), plural(list.length, 'skill')].filter(Boolean).join(', ')
+	return [
+		...d.servers.map(s => ({ key: `mcp:${s.id}`, name: s.name, server: s, category: CATEGORIES[s.name.toLowerCase()] ?? 'Connectors',
+			state: s.connected && s.enabled ? 'connected' : 'connect', counts: '1 connector', description: `${plural(s.tools, 'tool')} from ${s.host}` })),
+		...d.plugins.map(p => ({ key: `plugin:${p.name}`, name: p.name, plugin: p, skills: p.skills, category: 'Amp plugins',
+			state: p.state === 'active' ? 'added' : 'off', counts: skills(p.skills, [p.tools.length, p.commands.length]) || 'Plugin', description: `${skills(p.skills, [p.tools.length, p.commands.length]) || 'Amp plugin'} from ${p.source}` })),
+		...(d.official.length ? [{ key: 'amp', name: 'Amp', skills: d.official, category: 'Amp plugins', state: 'added', counts: plural(d.official.length, 'skill'), description: "Skills that come with Amp" }] : []),
+	]
+}
+// Connectors get a letter tile, as Grok Bot shows apps without a logo; Amp plugins get a Puck.
+function appIcon(item, cls = '') {
+	if (item.server) return el('span', { className: `tile letter ${cls}`, textContent: item.name[0].toUpperCase() })
+	const ids = Object.keys(PUCKS)
+	let hash = 0
+	for (const char of item.key === 'amp' ? 'classic' : item.name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+	return el('span', { className: `tile ${cls}` }, puck({ puck: item.key === 'amp' ? 'classic' : ids[hash % ids.length] }))
+}
+function appState(item) {
+	const tick = svg('m5 12 4 4 10-10')
+	if (item.state === 'connected') return el('span', { className: 'ok' }, tick, 'Connected')
+	if (item.state === 'added') return el('span', { className: 'ok added' }, tick, 'Added')
+	if (item.server?.reconnect) return el('a', { className: 'pill-button', href: item.server.reconnect, target: '_blank', rel: 'noopener', textContent: 'Connect', onclick: e => e.stopPropagation() })
+	return el('span', { className: 'ok off', textContent: 'Off' })
+}
+async function loadApps(fresh = false) {
+	const response = await fetch(`/api/apps${fresh ? '?fresh' : ''}`).catch(() => null)
+	apps.data = response?.ok ? await response.json() : { servers: [], plugins: [], official: [], mine: [], error: 'The PuckBot server is not reachable.' }
+	if (!$('apps').hidden) renderApps()
+}
+function openApps(page = 'top') {
+	closeMenu()
+	Object.assign(apps, { page, key: null, query: '', chip: 'All', more: {} })
+	$('apps').hidden = false
+	loadApps(!apps.data)
+	renderApps()
+	if (page === 'top') $('apps').querySelector('.search input')?.focus()
+}
+function closeApps() { $('apps').hidden = true }
+function openApp(key) {
+	Object.assign(apps, { page: 'app', key, more: {} })
+	renderApps()
+	const item = appList().find(i => i.key === key)
+	if (item?.server && !apps.tools[item.server.id]) {
+		fetch(`/api/apps?tools=${encodeURIComponent(item.server.id)}`).then(r => r.ok ? r.json() : { tools: [], error: 'not found' }).catch(() => ({ tools: [], error: 'unreachable' }))
+			.then(result => { apps.tools[item.server.id] = result; if (apps.key === key) renderApps() })
+	}
+}
+function renderApps() {
+	const box = $('apps').firstElementChild
+	const items = appList()
+	const close = el('button', { className: 'round close', ariaLabel: 'Close', onclick: closeApps }, svg('M6 6l12 12M18 6 6 18'))
+	const appRow = item => el('div', { className: 'app', role: 'button', tabIndex: 0, onclick: () => openApp(item.key), onkeydown: e => { if (e.key === 'Enter') openApp(item.key) } },
+		appIcon(item), el('div', { className: 'text' }, el('b', { textContent: item.name }), el('small', { textContent: apps.page === 'manage' ? item.counts : item.description })), appState(item))
+	const loading = !apps.data ? [el('p', { className: 'later', textContent: 'Loading your apps' })] : apps.data.error ? [el('p', { className: 'later', textContent: `Couldn't read your apps: ${apps.data.error}` })] : []
+	// Redraws keep the scroll position and the cursor in the search field.
+	const focused = document.activeElement
+	const searching = !!focused?.closest?.('#apps .search')
+	const keep = box.dataset.page === apps.page && box.dataset.key === String(apps.key) ? box.querySelector('.scroll')?.scrollTop ?? 0 : 0
+	const scroller = el('div', { className: 'scroll' })
+	const bar = el('div', { className: 'bar' })
+	scroller.onscroll = () => bar.classList.toggle('shown', scroller.scrollTop > 60)
+
+	if (apps.page === 'app') {
+		const item = items.find(i => i.key === apps.key)
+		if (!item) { apps.page = 'top'; return renderApps() }
+		bar.textContent = item.name
+		const s = item.server
+		const group = (title, count, ...rows) => [el('h5', {}, title, count === undefined ? null : el('span', { className: 'count', textContent: String(count) })), el('div', { className: 'set' }, ...rows)]
+		const line = (icon, title, sub, ...rest) => el('div', { className: 'line-item' }, icon ? svg(icon) : null, el('div', { className: 'text' }, el('span', { textContent: title }), sub ? el('small', { textContent: sub }) : null), ...rest)
+		const listed = (name, rows, shown = 5) => apps.more[name] || rows.length <= shown + 1 ? rows : [...rows.slice(0, shown), el('div', { className: 'more' }, el('button', { textContent: `${rows.length - shown} more`, onclick: () => { apps.more[name] = true; renderApps() } }))]
+		const book = 'M4 5a2 2 0 0 1 2-2h5v17H6a2 2 0 0 0-2 2zM20 5a2 2 0 0 0-2-2h-5v17h5a2 2 0 0 1 2 2z'
+		const plug = 'M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0zM12 16v5'
+		const sections = []
+		if (s?.auth === 'oauth') {
+			sections.push(...group('Accounts', undefined, el('div', { className: 'line-item' }, el('div', { className: 'text' }, el('span', { textContent: 'default' })),
+				el('span', { className: s.connected ? 'status good' : 'status', textContent: s.connected ? 'Connected' : 'Not connected' }),
+				s.reconnect ? el('a', { className: 'pill-button', href: s.reconnect, target: '_blank', rel: 'noopener', textContent: s.connected ? 'Reconnect' : 'Connect' }) : null)))
+		}
+		if (s) {
+			sections.push(...group('Apps', 1, line(plug, s.name.toLowerCase(), 'Connector')))
+			const list = apps.tools[s.id]
+			const writes = list?.tools.filter(t => t.writes === true) ?? []
+			const reads = list?.tools.filter(t => t.writes === false) ?? []
+			const unmarked = list?.tools.filter(t => t.writes === null) ?? []
+			const perm = (name, tools) => {
+				const open = !!apps.more[`perm:${name}`]
+				return [el('div', { className: 'line-item perm' },
+					el('button', { className: 'expand', ariaExpanded: String(open), onclick: () => { apps.more[`perm:${name}`] = !open; renderApps() } }, svg(open ? 'm6 9 6 6 6-6' : 'm9 6 6 6-6 6'), el('b', { textContent: name }), el('span', { className: 'count', textContent: String(tools.length) })),
+					el('span', { className: 'pick' }, el('select', { disabled: true, ariaLabel: `${name} permission` }, el('option', { textContent: 'Always allow' })))),
+					...(open ? tools.map(t => line(null, t.title, t.description)) : [])]
+			}
+			sections.push(...(list ? group('Tool permissions', undefined, ...(list.error && !list.tools.length ? [line(null, "Couldn't list the tools", list.error)] : [['Writes', writes], ['Reads', reads], ['Not marked', unmarked]].filter(([, tools]) => tools.length).flatMap(([name, tools]) => perm(name, tools))))
+				: group('Tool permissions', undefined, line(null, 'Loading tools'))),
+				el('p', { className: 'note', textContent: 'Bots use these tools as your Amp settings allow.' }))
+		}
+		if (item.plugin?.tools.length) sections.push(...group('Tools', item.plugin.tools.length, ...listed('tools', item.plugin.tools.map(t => line(plug, t, 'Tool')))))
+		if (item.plugin?.commands.length) sections.push(...group('Commands', item.plugin.commands.length, ...listed('commands', item.plugin.commands.map(c => line(null, c, 'Command palette')))))
+		if (item.skills?.length) sections.push(...group('Skills', item.skills.length, ...listed('skills', item.skills.map(k => line(book, k.name, k.description)))))
+		const info = [
+			['Capabilities', s ? plural(s.tools, 'tool') : item.counts],
+			['Developer', s ? s.host.replace(/^mcp\./, '') : item.key === 'amp' ? 'Amp' : 'You'],
+			['Category', item.category],
+			...(s ? [['Website', s.host.replace(/^mcp\./, '')]] : []),
+			['Availability', item.plugin?.source ?? (s ? 'Personal' : 'Built in')],
+			...(s?.checked ? [['Last checked', new Date(s.checked).toLocaleDateString([], { dateStyle: 'medium' })]] : []),
+		]
+		sections.push(...group('Information', undefined, ...info.map(([k, v]) => el('div', { className: 'line-item' }, el('div', { className: 'text', textContent: k }), el('span', { className: 'value', textContent: v })))))
+		scroller.append(
+			el('div', { className: 'hero' }, appIcon(item, 'big'), el('h2', { textContent: item.name }),
+				item.key === 'amp' ? null : el('button', { className: 'pill-button', disabled: true, title: 'Remove it in Amp settings', textContent: 'Uninstall' })),
+			el('p', { className: 'about', textContent: s ? `Remote MCP server at ${s.host}. Your bots use its tools through Amp.` : item.key === 'amp' ? 'The skills Amp itself ships. Every bot can load them.' : `Amp plugin from ${item.plugin.source}. Your bots run it in every turn.` }),
+			...sections)
+		box.replaceChildren(el('div', { className: 'top' }, el('button', { className: 'round', ariaLabel: 'Back', onclick: () => { apps.page = apps.from ?? 'top'; renderApps() } }, svg('m14 6-6 6 6 6')), close), bar, scroller)
+	} else if (apps.page === 'manage') {
+		apps.from = 'manage'
+		bar.textContent = 'Manage'
+		const mine = apps.data?.mine ?? []
+		scroller.append(el('h2', { textContent: 'Manage plugins and skills' }), ...loading,
+			el('h5', { textContent: 'Installed' }), el('div', { className: 'grid' }, ...items.map(appRow)),
+			el('h5', { textContent: 'Private skills' }),
+			el('div', { className: 'set' }, ...(mine.length ? mine.map(k => el('div', { className: 'line-item' }, svg('M4 5a2 2 0 0 1 2-2h5v17H6a2 2 0 0 0-2 2zM20 5a2 2 0 0 0-2-2h-5v17h5a2 2 0 0 1 2 2z'), el('div', { className: 'text' }, el('span', { textContent: k.name }), el('small', { textContent: k.description }))))
+				: [el('div', { className: 'line-item' }, el('div', { className: 'text' }, el('span', { textContent: 'No private skills yet' })))])))
+		box.replaceChildren(el('div', { className: 'top' }, el('button', { className: 'crumb', onclick: () => { apps.page = 'top'; renderApps() } }, svg('m14 6-6 6 6 6'), 'Connect apps'), close), bar, scroller)
+	} else {
+		apps.from = 'top'
+		const q = apps.query.trim().toLowerCase()
+		const installed = items.filter(i => i.state === 'connected' || i.state === 'added')
+		const input = el('input', { value: apps.query, placeholder: 'Search across apps and skills', ariaLabel: 'Search across apps and skills',
+			oninput: e => { apps.query = e.target.value; renderApps() }, onkeydown: e => { if (e.key === 'Escape' && apps.query) { e.stopPropagation(); apps.query = ''; renderApps() } } })
+		const matches = q ? items.filter(i => [i.name, i.description, ...(i.skills ?? []).map(k => k.name), ...(i.plugin?.tools ?? [])].some(t => t.toLowerCase().includes(q))) : []
+		const search = el('div', { className: 'searchrow' },
+			el('label', { className: 'search' }, svg('M11 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM16 16l4 4'), input,
+				q ? el('button', { type: 'button', className: 'clear', textContent: 'Clear', onclick: () => { apps.query = ''; renderApps() } }) : null),
+			el('a', { className: 'pill-button ext', href: AMP_SETTINGS, target: '_blank', rel: 'noopener' }, 'Amp settings', svg('M7 17 17 7M9 7h8v8')),
+			q ? el('div', { className: 'results' }, el('h6', { textContent: 'Plugins' }), ...(matches.length
+				? matches.map(i => el('button', { className: 'result', onclick: () => openApp(i.key) }, appIcon(i, 'small'), el('span', { textContent: i.name }), svg('m9 6 6 6-6 6')))
+				: [el('p', { className: 'later', textContent: 'No apps or skills match' })])) : null)
+		const categories = [...new Set(items.map(i => i.category))]
+		const chips = el('div', { className: 'chips' }, ...['All', ...categories].map(c => el('button', { textContent: c, ariaPressed: String(apps.chip === c), onclick: () => { apps.chip = c; renderApps() } })))
+		const shown = apps.chip === 'All' ? categories : [apps.chip]
+		scroller.append(
+			el('div', { className: 'head' }, el('h2', { textContent: 'Connect apps' }),
+				el('button', { className: 'connected', onclick: () => { apps.page = 'manage'; renderApps() } },
+					el('span', { className: 'stack' }, ...installed.slice(0, 4).map(i => appIcon(i, 'mini'))), `${installed.length} connected`, svg('m9 6 6 6-6 6'))),
+			search, chips, ...loading,
+			...shown.flatMap(c => [el('h5', { textContent: c }), el('div', { className: 'grid' }, ...items.filter(i => i.category === c).map(appRow))]),
+			el('div', { className: 'custom' }, el('a', { className: 'pill-button', href: AMP_SETTINGS, target: '_blank', rel: 'noopener', textContent: 'Add a custom connector' })))
+		box.replaceChildren(close, scroller)
+	}
+	box.dataset.page = apps.page
+	box.dataset.key = String(apps.key)
+	scroller.scrollTop = keep
+	scroller.onscroll()
+	if (searching) { const input = box.querySelector('.search input'); input?.focus(); input?.setSelectionRange(input.value.length, input.value.length) }
+	else if (focused?.isConnected) focused.focus({ preventScroll: true })
+}
+
 // Manage: Grok Bot's full-width page for one bot, in place of the chat. The banner takes the bot's color.
 // General shows the accounts the bot was told it uses; Knowledge shows its saved skills and pages.
 function openManage(manageTab = 'General') {
@@ -520,7 +687,7 @@ function renderManage() {
 	} else if (tab === 'General') {
 		// The accounts the bot was told it uses, then Grok Bot's note that your own connectors count too.
 		const accounts = d.accounts.split(/[,;\n]+/).map(a => a.trim()).filter(Boolean)
-		sections.push(el('h4', {}, "Bot's connectors", el('button', { className: 'aside', disabled: true, textContent: 'Connect apps' })),
+		sections.push(el('h4', {}, "Bot's connectors", el('button', { className: 'aside', textContent: 'Connect apps', onclick: () => openApps() })),
 			el('div', { className: 'group' },
 				...accounts.map(a => row(el('span', { className: 'chip' }, svg(plug)), a, 'Account the bot uses')),
 				row(el('span', { className: 'chip' }, svg(plug)), 'Your own connectors are also used by this Bot')))
@@ -997,7 +1164,7 @@ function openShortcuts() {
 			['Dictate', [['Ctrl', 'D']], , false, null, 'Hold to talk'], ['Add selection to chat', [['Ctrl', 'L']]]]]],
 		[['Navigation', [['Previous / next Bot', [['Alt', '↑'], ['Alt', '↓']], '/'], ['Back / forward', [['Ctrl', '['], ['Ctrl', ']']], '/'],
 			['Switch Bots', [['Ctrl', '`']]]]],
-		 ['Panels', [['Details', [['Ctrl', 'Alt', 'B']]], ['Skills', [['Ctrl', 'Shift', 'W']], , false], ['Connect apps', [['Ctrl', 'Shift', 'M']], , false]]],
+		 ['Panels', [['Details', [['Ctrl', 'Alt', 'B']]], ['Skills', [['Ctrl', 'Shift', 'W']], , false], ['Connect apps', [['Ctrl', 'Shift', 'M']]]]],
 		 ['Pages', [['Comment on the page', [['Ctrl', 'Shift', 'C']], , false]]],
 		 ['Window', [['Zoom', [['Ctrl', '+'], ['Ctrl', '−'], ['Ctrl', '0']], '/'], ['Full screen', [['F11']]]]]],
 	]
@@ -1020,6 +1187,7 @@ const ICONS = {
 	panel: 'M4 4h16v16H4zM15 4v16',
 	rail: 'M4 4h16v16H4zM9 4v16',
 	sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2',
+	apps: 'M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM16.75 13.5v6.5M13.5 16.75H20',
 }
 function paletteItems() {
 	const q = state.query.toLowerCase()
@@ -1032,6 +1200,7 @@ function paletteItems() {
 		{ group: 'Actions', label: unread(current) ? 'Mark as read' : 'Mark as unread', sub: 'Current Bot', icon: ICONS.bell, run: () => toggleUnread(current) },
 		{ group: 'Actions', label: state.details ? 'Close details' : 'Open details', sub: 'Current Bot', icon: ICONS.panel, run: toggleDetails },
 		{ group: 'Actions', label: 'Manage', sub: 'Current Bot', icon: ICONS.gear, run: () => openManage() },
+		{ group: 'Actions', label: 'Connect apps', sub: 'Plugins', icon: ICONS.apps, run: () => openApps() },
 		{ group: 'Actions', label: 'Keyboard shortcuts', sub: 'Help', icon: ICONS.keys, run: openShortcuts },
 		{ group: 'Actions', label: 'Compact sidebar', sub: 'View', icon: ICONS.rail, run: toggleCompact },
 		...TABS.map(([name, icon]) => ({ group: 'Settings', label: name, sub: 'Settings', icon, run: () => openSettings(name) })),
@@ -1096,6 +1265,8 @@ $('input').onkeydown = e => {
 $('account').onclick = accountMenu
 $('new').onclick = openAdd
 $('add').onclick = e => { if (e.target === $('add')) closeAdd() }
+$('connect-apps').onclick = () => openApps()
+$('apps').onclick = e => { if (e.target === $('apps')) closeApps() }
 $('modal').onclick = e => { if (e.target === $('modal')) closeSettings() }
 $('pill').onclick = toggleDetails
 $('back').onclick = () => { document.body.classList.remove('open'); state.details = false; renderDetails() }
@@ -1117,9 +1288,11 @@ document.addEventListener('keydown', e => {
 		e.preventDefault()
 		return
 	}
-	if (e.key === 'Escape') { closeMenu(); closeSettings(); closeShortcuts(); closeAdd(); $('convo').hidden = true; if (state.manage && $('modal').hidden) closeManage() }
+	if (e.key === 'Escape' && !$('apps').hidden) closeApps()
+	else if (e.key === 'Escape') { closeMenu(); closeSettings(); closeShortcuts(); closeAdd(); $('convo').hidden = true; if (state.manage && $('modal').hidden) closeManage() }
 	else if (ctrl && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') openAdd()
 	else if (ctrl && e.key === ',') openSettings()
+	else if (ctrl && e.shiftKey && e.key.toLowerCase() === 'm') $('apps').hidden ? openApps() : closeApps()
 	else if (ctrl && e.key === '/') $('keys').hidden ? openShortcuts() : closeShortcuts()
 	else if (ctrl && (e.key.toLowerCase() === 'k' || (e.shiftKey && e.key.toLowerCase() === 'f'))) openPalette()
 	else if (ctrl && e.altKey && e.key.toLowerCase() === 'b') toggleDetails()

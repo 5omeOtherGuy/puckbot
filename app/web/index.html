@@ -17,7 +17,7 @@
 		<ul id="roster"></ul>
 		<footer>
 			<button class="account" id="account" aria-haspopup="menu"><span class="initials">A</span><span>Amp account</span></button>
-			<button class="round" title="Connect apps" aria-label="Connect apps" disabled><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><path d="M16.75 13.5v6.5M13.5 16.75H20" /></svg></button>
+			<button class="round" id="connect-apps" title="Connect apps (Ctrl+Shift+M)" aria-label="Connect apps"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><path d="M16.75 13.5v6.5M13.5 16.75H20" /></svg></button>
 		</footer>
 	</aside>
 	<main id="chat">
@@ -40,6 +40,7 @@
 	<section id="details" aria-label="Bot details" hidden></section>
 	<div id="menu" role="menu" hidden></div>
 	<div id="modal" hidden><div class="dialog" role="dialog" aria-modal="true" aria-label="Settings"></div></div>
+	<div id="apps" hidden><div class="box" role="dialog" aria-modal="true" aria-label="Connect apps"></div></div>
 	<div id="keys" hidden><div class="box" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts"></div></div>
 	<div id="add" hidden><form class="box" autocomplete="off"></form></div>
 	<div id="palette" hidden><div class="box"><label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg><input id="query" placeholder="Search Bots, settings…" aria-label="Search" /></label><ul id="results"></ul></div></div>

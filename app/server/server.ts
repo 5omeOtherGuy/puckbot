@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { plugins, servers, skills, tools, type Apps, type Tool } from './apps.ts'
 import { Backup } from './details.ts'
 import { EDIT, SETUP, parse, ROUTINE_EDIT, shown, type Message, type Thread } from './history.ts'
 import { version } from './package.json'
@@ -204,6 +205,39 @@ class BotChannel {
 }
 
 const channels = new Map([...bots.values()].map((bot) => [bot.id, new BotChannel(bot)]))
+
+// Connect apps, read at most every five minutes unless the page asks for a fresh read.
+let apps: Apps = { servers: [], plugins: [], official: [], mine: [], error: '', read: '' }
+let appsReading: Promise<void> | undefined
+function readApps(maxAge: number) {
+	if (apps.read && Date.now() - Date.parse(apps.read) < maxAge) return Promise.resolve()
+	appsReading ??= (async () => {
+		try {
+			const [mcp, list, skillList] = await Promise.all([amp(['mcp', 'remote', '--personal', 'list', '--json']), amp(['plugins', 'list']), amp(['skill', 'list', '--json'])])
+			const found = plugins(list)
+			apps = { servers: servers(mcp), plugins: found, ...skills(skillList, found), error: '', read: new Date().toISOString() }
+		} catch (error) {
+			apps = { ...apps, error: String(error instanceof Error ? error.message : error).slice(0, 200), read: new Date().toISOString() }
+		} finally {
+			appsReading = undefined
+		}
+	})()
+	return appsReading
+}
+// A connector's tools, for its detail page. The CLI returns 50 per page.
+const toolLists = new Map<string, { at: number; tools: Tool[] }>()
+async function readTools(id: string) {
+	const cached = toolLists.get(id)
+	if (cached && Date.now() - cached.at < 10 * 60_000) return cached.tools
+	const list: Tool[] = []
+	for (let page = 0; page < 10; page++) {
+		const { total, tools: more } = tools(await amp(['mcp', 'remote', '--personal', 'tools', id, '--json', '--page', String(page)]))
+		list.push(...more)
+		if (!more.length || list.length >= total) break
+	}
+	toolLists.set(id, { at: Date.now(), tools: list })
+	return list
+}
 
 // One cheap list call tells which bot threads changed; only those are exported again.
 // Neither call runs a model, so polling costs no tokens.
@@ -486,6 +520,18 @@ Bun.serve({
 			}
 		}
 		if (!botId) return Response.json([...channels.values()].map(channel => channel.summary()), { headers: { 'x-puckbot-release': release, 'x-puckbot-version': version } })
+		if (botId === 'apps' && req.method === 'GET') {
+			await readApps(url.searchParams.has('fresh') ? 10_000 : 5 * 60_000)
+			// ?tools=<id> lists one connector's tools; only IDs the list above returned.
+			const id = url.searchParams.get('tools')
+			if (id === null) return Response.json(apps)
+			if (!apps.servers.some(s => s.id === id)) return new Response('unknown app', { status: 404 })
+			try {
+				return Response.json({ tools: await readTools(id) })
+			} catch (error) {
+				return Response.json({ tools: [], error: String(error instanceof Error ? error.message : error).slice(0, 200) })
+			}
+		}
 		const channel = channels.get(botId)
 		if (!channel) return new Response('unknown bot', { status: 404 })
 
