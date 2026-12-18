@@ -8,6 +8,8 @@ import { join } from 'node:path'
 
 export type Details = {
 	name: string; title: string; zone: string; instructions: string; memory: number; contacts: string[]
+	// The Manage page: the one-line description and the account names the bot was told it uses.
+	description: string; accounts: string
 	tasks: { key: string; status: string; body: string }[]; done: number
 	library: { kind: string; name: string; description: string; updated: string }[]
 	saved: string
@@ -47,6 +49,7 @@ export class Backup {
 				const open = data.tasks.filter(task => task.status !== 'completed' && task.status !== 'canceled')
 				this.details = {
 					name: data.profile.name, title: data.profile.title ?? '', zone: data.profile.zone ?? '',
+					description: data.profile.publicDescription ?? '', accounts: data.profile.accounts,
 					instructions: data.profile.instructions, memory: data.notes.length, contacts: data.roster.map(contact => contact.name),
 					tasks: open.reverse().map(task => ({ key: task.key, status: task.status, body: task.body.split('\n')[0].slice(0, 160) })),
 					done: data.tasks.length - open.length,
