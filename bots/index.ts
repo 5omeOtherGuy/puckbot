@@ -463,8 +463,9 @@ export default async function bots(amp: PluginAPI) {
 			const execution = ['run', 'event', 'due', 'inbox'].includes(String(input.action))
 			if (execution) await verify()
 			let warning = await syncTimers(db, ctx.tools, module)
-			if (execution && backupStatus(db, identity(id)).state === 'pending') {
-				warning = await afterWrite(db, id, 'save routine output', warning)
+			// Runs save their output; other changes save the routine list, which readers like PuckBot show.
+			if (backupStatus(db, identity(id)).state === 'pending') {
+				warning = await afterWrite(db, id, execution ? 'save routine output' : 'update routines', warning)
 			}
 			if (module) await checkAccess(ctx.tools, id)
 			return JSON.stringify(warning ? { result, warning } : result)

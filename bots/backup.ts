@@ -19,7 +19,9 @@ export const statuses = ['unstarted', 'started', 'review', 'completed', 'cancele
 export type Task = { key: string; version: number; status: typeof statuses[number]; body: string; worker: string | null; pr: string | null }
 type Identity = { owner: string; thread: string }
 export type Entry = { kind: 'skill' | 'page'; name: string; description: string; body: string; revision: string; updated: string }
-type Snapshot = Identity & { version: 1; profile: Profile; notes: Note[]; roster: Contact[]; tasks: Task[]; library?: Entry[] }
+// Routines are listed for readers such as PuckBot. Restore leaves them out, since their wakes live outside the backup.
+export type RoutineSummary = { id: string; name: string; state: string; cron: string | null; zone: string | null; trigger: string | null }
+type Snapshot = Identity & { version: 1; profile: Profile; notes: Note[]; roster: Contact[]; tasks: Task[]; library?: Entry[]; routines?: RoutineSummary[] }
 type Binding = { project: string; projectID: string; synced: string | null; pending: string | null }
 
 export function text(value: unknown, field: string, limit: number) {
@@ -150,7 +152,14 @@ export function parseSnapshot(raw: string, identity: Identity): Snapshot {
 		return { key: row.key, version: row.version, status: taskStatus(row.status), body: text(row.body, 'body', 4000), worker: row.worker, pr: row.pr === undefined ? null : pullRequest(row.pr) }
 	})
 	if (data.library !== undefined && !Array.isArray(data.library)) throw new Error('Invalid library.')
-	return { version: 1, ...identity, profile: parseProfile(data.profile), notes, roster, tasks, library: data.library?.map(parseEntry) }
+	if (data.routines !== undefined && !Array.isArray(data.routines)) throw new Error('Invalid routine list.')
+	const nullable = (value: unknown, field: string) => value === null ? null : text(value, field, 500)
+	const routines = data.routines?.map((row: unknown) => {
+		if (!record(row)) throw new Error('Invalid routine.')
+		return { id: text(row.id, 'routine id', 100), name: text(row.name, 'routine name', 200), state: text(row.state, 'routine state', 20),
+			cron: nullable(row.cron, 'routine schedule'), zone: nullable(row.zone, 'routine zone'), trigger: nullable(row.trigger, 'routine trigger') }
+	})
+	return { version: 1, ...identity, profile: parseProfile(data.profile), notes, roster, tasks, library: data.library?.map(parseEntry), routines }
 }
 
 const digest = (raw: string) => createHash('sha256').update(raw).digest('hex')
@@ -171,8 +180,11 @@ function snapshot(db: Database, identity: Identity) {
 	const roster = db.query<Contact, []>('SELECT name, thread FROM roster ORDER BY name').all()
 	const tasks = db.query<Task, []>('SELECT key, version, status, body, worker, pr FROM tasks ORDER BY id').all()
 	const entries = db.query<Entry, []>('SELECT kind,name,description,body,revision,updated FROM library ORDER BY kind,name').all()
+	const routines = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='routines'").get()
+		? db.query<RoutineSummary, []>("SELECT id,name,state,cron,zone,trigger FROM routines WHERE state!='deleted' ORDER BY name,id").all() : []
 	// Keep older snapshots byte-identical until a bot uses the new fields.
-	return JSON.stringify({ version: 1, ...identity, profile: bot, notes, roster, tasks, library: entries.length ? entries : undefined } satisfies Snapshot,
+	return JSON.stringify({ version: 1, ...identity, profile: bot, notes, roster, tasks, library: entries.length ? entries : undefined,
+		routines: routines.length ? routines : undefined } satisfies Snapshot,
 		(key, value) => ((key === 'path' || key === 'pr') && value === null) || (key === 'tasks' && !tasks.length) ? undefined : value, 2) + '\n'
 }
 
@@ -273,7 +285,11 @@ export async function restore(create: () => Database, identity: Identity, userna
 			for (const c of data.roster) db.run('INSERT INTO roster (name, thread) VALUES (?, ?)', [c.name, c.thread])
 			for (const t of data.tasks) db.run('INSERT INTO tasks (key, version, status, body, worker, pr) VALUES (?, ?, ?, ?, ?, ?)', [t.key, t.version, t.status, t.body, t.worker, t.pr])
 			for (const entry of data.library ?? []) storeEntry(db, entry)
-			if (snapshot(db, identity) !== raw) throw new Error('Unexpected snapshot contents. Local data was preserved.')
+			// Routines aren't restored, so the check compares everything else. The next save drops them from the backup.
+			const { routines: _, ...expected } = JSON.parse(raw) as Record<string, unknown>
+			if (data.routines === undefined ? snapshot(db, identity) !== raw : snapshot(db, identity) !== JSON.stringify(expected, null, 2) + '\n') {
+				throw new Error('Unexpected snapshot contents. Local data was preserved.')
+			}
 			db.run('INSERT INTO backup VALUES (1, ?, ?, ?, NULL)', [project, projectID, digest(raw)])
 		}).immediate()
 		return backupStatus(db, identity)
