@@ -9,6 +9,9 @@
 set -euo pipefail
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 root=/tmp/puckbot-verify
+# Like install.sh: Bun's installer may not have edited the shell profile, and testers have only the bundled amp.
+command -v bun >/dev/null || PATH="$HOME/.bun/bin:$PATH"
+command -v amp >/dev/null || PATH="$repo/app/server/node_modules/.bin:$PATH"
 cmd=${1:-}
 run=${2:-}
 
@@ -18,6 +21,20 @@ need_run() {
 	source "$root/$run/run.env"
 }
 api() { curl -sS -H "Host: localhost:$PORT" "$@"; }
+# "<command> <address:port>" per TCP listener on port $1: ss on Linux, lsof on macOS.
+listeners() {
+	if command -v ss >/dev/null; then
+		ss -ltnp 2>/dev/null | awk -v p=":$1" 'substr($4, length($4) - length(p) + 1) == p { match($0, /"[^"]+"/); print substr($0, RSTART + 1, RLENGTH - 2), $4 }'
+	else
+		lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 { print $1, $9 }'
+	fi
+}
+# The orb's own service forwarder may also listen on a link-local address; only bun's sockets count.
+bun_local_only() {
+	local bun
+	bun=$(listeners "$1" | awk '$1 == "bun"')
+	[[ -n $bun ]] && ! grep -vq " 127.0.0.1:$1\$" <<<"$bun"
+}
 
 case $cmd in
 launch)
@@ -68,12 +85,10 @@ doctor)
 	check "GET /api/ answers 200" "[[ \$(api -o /dev/null -w '%{http_code}' http://127.0.0.1:$PORT/api/) == 200 ]]"
 	release=$(api -D - -o /dev/null "http://127.0.0.1:$PORT/api/" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-puckbot-release"{print $2}')
 	check "serves this checkout (release '$release' = HEAD $(git -C "$repo" rev-parse --short HEAD))" "[[ '$release' == '$(git -C "$repo" rev-parse --short HEAD)' ]]"
-	# The orb's own service forwarder may also listen on a link-local address; only bun's socket counts.
-	check "bun listens on 127.0.0.1 only" "ss -ltnp 2>/dev/null | grep ':$PORT ' | grep -q '\"bun\"' && ! (ss -ltnp 2>/dev/null | grep ':$PORT ' | grep '\"bun\"' | grep -vq '127.0.0.1:$PORT')"
+	check "bun listens on 127.0.0.1 only" "bun_local_only $PORT"
 	check "foreign Host gets 403" "[[ \$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://127.0.0.1:$PORT/api/) == 403 ]]"
 	check "POST without X-PuckBot gets 403" "[[ \$(api -o /dev/null -w '%{http_code}' -X POST -d '{}' http://127.0.0.1:$PORT/api/) == 403 ]]"
-	amp=$(command -v amp || echo "$repo/app/server/node_modules/.bin/amp")
-	check "Amp CLI is signed in" "'$amp' threads list --limit 1 --json >/dev/null 2>&1"
+	check "Amp CLI is signed in" "amp threads list --limit 1 --json >/dev/null 2>&1"
 	exit $fail
 	;;
 bots)
