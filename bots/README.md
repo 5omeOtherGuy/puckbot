@@ -8,7 +8,7 @@ Use a separate private Amp-hosted orb thread for each bot. The plugin checks tha
 2. Ask Amp: “Use `bot_profile` to name this bot Editor. Review drafts in German. Use the editorial calendar. Name the thread Editor.”
 3. Send another message: “Remember that the print deadline is Friday.” Ask which notes it saved. Ask it to correct the deadline or forget it. For a lasting rule, ask it to update the profile instead.
 
-`bot_profile` with no arguments reads the profile. An edit returns the updated instructions in the current conversation. Each new turn gets the profile and the eight most recently written notes. The model decides what to save unless you ask explicitly.
+`bot_profile` with no arguments reads the profile. An edit returns the updated instructions in the current conversation. Each bot sends its profile, eight most recently written notes, and open task summaries once per conversation window (at start and again after Amp summarizes the thread), then sends only changed profile or wake guidance and new inbox, group, or warning updates on later turns. The model decides what to save unless you ask explicitly.
 
 ## Open bot details
 
