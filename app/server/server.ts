@@ -289,14 +289,15 @@ async function decide(channel: BotChannel, req: Request) {
 const byThread = new Map([...channels.values()].map(channel => [channel.bot.thread, channel]))
 
 // Starts a new bot: a private No Project orb thread (the empty directory has no Git remote) whose
-// first turn sets the bot's profile with the bots plugin and pins the thread so Amp keeps its orb.
+// first turn sets the bot's profile with the bots plugin, pins the thread so Amp keeps its orb, and
+// labels it `bot` so sidebar views can find every bot without a list of thread IDs.
 async function createBot(name: string, job: string) {
 	const home = join(stateDir, 'new-bot')
 	await mkdir(home, { recursive: true, mode: 0o700 })
 	const prompt = [
 		SETUP,
 		`1. Call bot_profile once with exactly ${JSON.stringify({ name, instructions: job })}. If using code_exec, print the tool result with text(). Save the job for future turns; do not run it now.`,
-		`2. Call amp.update_thread with pinned: true and title: ${JSON.stringify(name)}. The owner asked for this so Amp keeps this bot's orb between wakes.`,
+		`2. Call amp.update_thread with pinned: true, title: ${JSON.stringify(name)} and labels: { add: ["bot"] }. The owner asked for this so Amp keeps this bot's orb between wakes and lists it with the other bots. If using code_exec, print the result with text().`,
 		`If bot_profile is not available, say "The bots plugin is not installed" and stop. Otherwise reply with one short line introducing yourself.`,
 	].join('\n')
 	let thread = ''
@@ -351,7 +352,10 @@ async function addBot(req: Request) {
 		const saved = history.messages.some(m => m.content.some(b => b.type === 'tool_result' && b.run?.status === 'done' &&
 			JSON.stringify(b.run.result ?? '').includes('Saved. This profile replaces the previous one now.')))
 		if (!saved) return new Response(`Could not confirm bot_profile saved the job. Check the bots plugin and finish setup in ${url} before adding it as an existing thread. See Troubleshooting in the README.`, { status: 502 })
-		if (!history.pinned || history.title !== name) return new Response(`The bot saved its profile. Pin and rename ${url} in Amp, then add it as an existing thread.`, { status: 502 })
+		// Amp's export has no labels, so read them from the setup turn's update_thread result.
+		const labeled = history.messages.some(m => m.content.some(b => b.type === 'tool_result' && b.run?.status === 'done' &&
+			/"labels":\[[^\]]*"bot"/.test(JSON.stringify(b.run.result ?? ''))))
+		if (!history.pinned || history.title !== name || !labeled) return new Response(`The bot saved its profile. In Amp, pin ${url}, name it ${name} and add the label bot, then add it as an existing thread.`, { status: 502 })
 	}
 	bots.set(id, channel.bot)
 	channels.set(id, channel)

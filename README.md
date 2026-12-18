@@ -46,6 +46,7 @@ You do not need to set anything up by hand in Amp. When you add a bot, PuckBot a
 | Make the thread **private** | The plugin refuses to work in a thread that anyone else can see. |
 | Run `bot_profile` with the name and job | The bot gets its instructions at the start of every turn. |
 | **Pin** the thread and title it with the bot's name | You can find it in the Amp sidebar, and Amp keeps its orb (see below). |
+| Add the label **bot** | You can filter your Amp threads to just your bots. |
 
 You can also talk to your bot in Amp. Messages appear in PuckBot after a short delay. **Keep active bot threads private, unshared and unarchived.** The plugin refuses access to bot data otherwise. Sharing can expose the conversation.
 

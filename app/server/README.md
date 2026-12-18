@@ -10,7 +10,7 @@ The Amp CLI that the SDK starts uses this computer's Amp login. The server never
 
 ## Add a bot
 
-`POST /api/` with `{ name, job }` starts a private orb from an empty directory. Keep `PUCKBOT_STATE` outside any Git checkout so Amp doesn't infer a project. The server checks the thread export for a saved profile, pin and title. With `{ name, thread, backup? }`, the server checks that this computer's Amp login can export a private, unshared orb thread. It doesn't set up a profile on import. Supplying a first backup URL for an existing bot links it without duplicating the bot. The list lives in `$PUCKBOT_STATE/bots.json`.
+`POST /api/` with `{ name, job }` starts a private orb from an empty directory. Keep `PUCKBOT_STATE` outside any Git checkout so Amp doesn't infer a project. The server checks the thread export for a saved profile, pin and title, and the setup turn's `update_thread` result for the `bot` label, because Amp's export has no labels. With `{ name, thread, backup? }`, the server checks that this computer's Amp login can export a private, unshared orb thread. It doesn't set up a profile on import. Supplying a first backup URL for an existing bot links it without duplicating the bot. The list lives in `$PUCKBOT_STATE/bots.json`.
 
 ## Settings
 
