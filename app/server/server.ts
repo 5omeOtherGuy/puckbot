@@ -7,13 +7,13 @@ import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Backup } from './details.ts'
-import { EDIT, SETUP, parse, shown, type Message, type Thread } from './history.ts'
+import { EDIT, SETUP, parse, ROUTINE_EDIT, shown, type Message, type Thread } from './history.ts'
 import { version } from './package.json'
 import { availableUpdate } from './releases.ts'
 
 type Bot = { id: string; name: string; thread: string; backup?: string }
-// edit: a profile change from the details pane, which the chat shows as one line.
-type Job = { id: string; text: string; edit?: boolean }
+// edit: a profile or routine change from the details pane, which the chat shows as one line.
+type Job = { id: string; text: string; edit?: 'profile' | 'routine' }
 type Event = { seq: number; type: string; [key: string]: unknown }
 // A card from the coordinator's owner desk, and one this server saw close.
 type Card = { kind: string; id: string; [key: string]: unknown }
@@ -94,6 +94,26 @@ class BotChannel {
 		await this.backup.read(maxAge)
 		if (this.backup.details) this.bot.name = this.backup.details.name
 		if (JSON.stringify([this.backup.details, this.backup.error]) !== before) this.emit('details', {})
+	}
+
+	// The size of the bot's orb, such as "2 cores · 4 GB", from the last sample of Amp's orb
+	// metrics. Orbs keep their size, so a read every half hour is plenty.
+	size = ''
+	sizeAt = 0
+	async readSize() {
+		if (Date.now() - this.sizeAt < 30 * 60_000) return
+		this.sizeAt = Date.now()
+		try {
+			const rows = [...(await amp(['orb', 'system-metrics', this.bot.thread])).matchAll(/(\d+) cores? \| \d+ MiB \/ (\d+) MiB/g)]
+			const [, cores, mib] = rows.at(-1) ?? []
+			const size = cores ? `${cores} cores · ${Math.round(Number(mib) / 1024)} GB` : ''
+			if (size && size !== this.size) {
+				this.size = size
+				this.emit('details', {})
+			}
+		} catch (error) {
+			console.error(`bot ${this.bot.id} orb size: ${String(error).slice(0, 200)}`)
+		}
 	}
 
 	// Re-read the thread unless a PuckBot send is in progress; that run's events cover it,
@@ -493,8 +513,12 @@ Bun.serve({
 			return Response.json({ id: job.id })
 		}
 		if (action === 'details' && req.method === 'GET') {
+			void channel.readSize()
 			await channel.readDetails(15_000)
-			return Response.json({ connected: !!channel.backup, details: channel.backup?.details ?? null, error: channel.backup?.error ?? '' })
+			return Response.json({
+				connected: !!channel.backup, details: channel.backup?.details ?? null, error: channel.backup?.error ?? '',
+				size: channel.size,
+			})
 		}
 		if (action === 'puck' && req.method === 'POST') {
 			const { puck } = (await req.json().catch(() => ({}))) as { puck?: unknown }
@@ -542,7 +566,19 @@ Bun.serve({
 				edit[field] = value.trim()
 			}
 			if (!Object.keys(edit).length) return new Response('nothing to change', { status: 400 })
-			const job = { id: crypto.randomUUID(), edit: true, text: `${EDIT} Call bot_profile once with exactly ${JSON.stringify(edit)}. Change nothing else and call no other tool. Reply with one short line.` }
+			const job: Job = { id: crypto.randomUUID(), edit: 'profile', text: `${EDIT} Call bot_profile once with exactly ${JSON.stringify(edit)}. Change nothing else and call no other tool. Reply with one short line.` }
+			channel.enqueue(job)
+			return Response.json({ id: job.id })
+		}
+		// The routine toggle works the same way: the bot pauses or resumes it with bot_routine,
+		// which saves the backup, so the details pane reads the new state when the turn ends.
+		if (action === 'routine' && req.method === 'POST') {
+			const { id, enabled } = (await req.json().catch(() => ({}))) as { id?: unknown; enabled?: unknown }
+			// Only routines the bot's backup lists, so the text sent to the bot can't carry anything else.
+			const routine = channel.backup?.details?.routines?.find(r => r.id === id)
+			if (!routine || typeof enabled !== 'boolean') return new Response('unknown routine', { status: 400 })
+			const step = enabled ? 'resume' : 'pause with reason "user_asked"'
+			const job: Job = { id: crypto.randomUUID(), edit: 'routine', text: `${ROUTINE_EDIT} Call bot_routine with action "get" and id ${JSON.stringify(routine.id)}, then ${step} using the version it returns. Skip the second call if it is already ${enabled ? 'enabled' : 'paused'}. Change nothing else and call no other tool. Reply with one short line.` }
 			channel.enqueue(job)
 			return Response.json({ id: job.id })
 		}
