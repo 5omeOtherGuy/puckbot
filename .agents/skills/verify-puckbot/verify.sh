@@ -113,8 +113,15 @@ cleanup)
 	[[ -f $root/$RUN/server.log ]] && cp "$root/$RUN/server.log" "$EVIDENCE/server.log"
 	# Archive only threads created after launch: bots this run made, never imported ones.
 	for thread in $(jq -r '.[].thread' "$STATE/bots.json" 2>/dev/null); do
-		created=$(amp threads export "$thread" 2>/dev/null | jq -r '.created // 0')
-		if (( created >= STARTED_MS )); then
+		# Amp refuses repeated full reads of one thread for about a minute.
+		for _ in 1 2 3 4; do
+			created=$(amp threads export "$thread" 2>/dev/null | jq -r '.created // empty') || true
+			[[ -n $created ]] && break
+			sleep 20
+		done
+		if [[ -z $created ]]; then
+			echo "unread  $thread (export failed; archive it by hand if this run created it)"
+		elif (( created >= STARTED_MS )); then
 			amp threads archive "$thread" >/dev/null && echo "archived $thread"
 		else
 			echo "kept    $thread (existed before this run)"
