@@ -1,0 +1,32 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "puckbot-server",
+      "dependencies": {
+        "@ampcode/sdk": "0.1.0-20261218121812-g6b65e9d",
+      },
+    },
+  },
+  "trustedDependencies": [
+    "@ampcode/cli",
+  ],
+  "packages": {
+    "@ampcode/cli": ["@ampcode/cli@0.0.1797595243-gf5e5f3", "", { "optionalDependencies": { "@ampcode/cli-darwin-arm64": "0.0.1797595243-gf5e5f3", "@ampcode/cli-darwin-x64": "0.0.1797595243-gf5e5f3", "@ampcode/cli-linux-arm64": "0.0.1797595243-gf5e5f3", "@ampcode/cli-linux-x64": "0.0.1797595243-gf5e5f3", "@ampcode/cli-win32-x64": "0.0.1797595243-gf5e5f3" }, "hasInstallScript": true, "bin": { "amp": "bin/amp.exe" } }, "sha512-kfgiaC0bJdS0TNrjhHDxCbzF9qQMtlrWgLIsz6eEv1HFo3VwIm/g8owuLXpXn8WkuRX8Rmcb6dUYv07Oe00BOQ=="],
+
+    "@ampcode/cli-darwin-arm64": ["@ampcode/cli-darwin-arm64@0.0.1797595243-gf5e5f3", "", { "os": "darwin", "cpu": "arm64" }, "sha512-W10dDC4cSSe1ZJTrukSznfXHYpU8bfT3Xh/niT/tRREu4DXTekf0tyhZKGa1CXEViTX5MMVeoNPVt7uj8NUZNw=="],
+
+    "@ampcode/cli-darwin-x64": ["@ampcode/cli-darwin-x64@0.0.1797595243-gf5e5f3", "", { "os": "darwin", "cpu": "x64" }, "sha512-IJ/W+dypctteWHfvtoJ/wGt1uD+6Pk8YPdmYzonMpho1Suqk9VFQAChs7VlUSvtuM9AYF95MjgdrYQmP4SBn3A=="],
+
+    "@ampcode/cli-linux-arm64": ["@ampcode/cli-linux-arm64@0.0.1797595243-gf5e5f3", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-RWPuJFomXVUDH0LEZoJ26hVEGMwmpd8/7CDJ4uz9Ze/ew4jzRRGqB1VMfv6023rAIbsXyDEiasUgVby7/iHpTg=="],
+
+    "@ampcode/cli-linux-x64": ["@ampcode/cli-linux-x64@0.0.1797595243-gf5e5f3", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-n2QXGFPttGvg0SBbtW1GQCnKVTD6s0rB4VQfbzl9iVhU8i2kBCQ6j+e//762JIASjq/nRPl9DDmzfNf+mrXMmQ=="],
+
+    "@ampcode/cli-win32-x64": ["@ampcode/cli-win32-x64@0.0.1797595243-gf5e5f3", "", { "os": "win32", "cpu": "x64" }, "sha512-KdcZyMT0RIqg1DVX/G0+qv+Xjoz9R3F5KGK92ozjZyT97uQk9mscDFYprrRjdzSKqfTBVehBM5nYY4lhFwgR7A=="],
+
+    "@ampcode/sdk": ["@ampcode/sdk@0.1.0-20261218121812-g6b65e9d", "", { "dependencies": { "@ampcode/cli": "latest", "zod": "^3.23.8" }, "bin": { "amp-sdk": "bin/amp-sdk.js" } }, "sha512-fqvk+iHkGPV8ncPsQE+3XhQZCDbJbvaBfZCMrvIk7SZvdIlutTBOlYToPc5bCA4RSu0snDP42zPjDAXI/6Y0aw=="],
+
+    "zod": ["zod@3.25.76", "", {}, "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ=="],
+  }
+}

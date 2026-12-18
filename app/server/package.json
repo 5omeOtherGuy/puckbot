@@ -1,0 +1,14 @@
+{
+  "name": "puckbot-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun server.ts"
+  },
+  "dependencies": {
+    "@ampcode/sdk": "0.1.0-20261218121812-g6b65e9d"
+  },
+  "trustedDependencies": [
+    "@ampcode/cli"
+  ]
+}

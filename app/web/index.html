@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0e0e0e" media="(prefers-color-scheme: dark)" />
+<meta name="theme-color" content="#f5f5f5" media="(prefers-color-scheme: light)" />
+<title>PuckBot</title>
+<link rel="icon" href="https://static.ampcode.com/content/puck/avatars/puck-147-hockey-puck-7c144478.webp" />
+<link rel="stylesheet" href="app.css" />
+<body>
+	<aside id="sidebar" aria-label="Bots">
+		<div class="tools">
+			<button class="round" id="search" title="Jump to (Ctrl+K)" aria-label="Jump to"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg></button>
+			<button class="round" id="new" title="Add a bot (Ctrl+N)" aria-label="Add a bot"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></button>
+		</div>
+		<button id="home" class="home"></button>
+		<ul id="roster"></ul>
+		<footer>
+			<button class="account" id="account" aria-haspopup="menu"><span class="initials">A</span><span>Amp account</span></button>
+			<button class="round" title="Connect apps" aria-label="Connect apps" disabled><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><path d="M16.75 13.5v6.5M13.5 16.75H20" /></svg></button>
+		</footer>
+	</aside>
+	<main id="chat">
+		<header>
+			<button class="round back" id="back" aria-label="All bots"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6" /></svg></button>
+			<button class="pill" id="pill" title="Details (Ctrl+Alt+B)"></button>
+			<button class="ghost" id="share" disabled>Share</button>
+		</header>
+		<div id="scroll"><ol id="messages"></ol></div>
+		<section id="convo" aria-label="Conversation between bots" hidden></section>
+		<form id="composer" autocomplete="off">
+			<button type="button" class="round" aria-label="Attach" disabled><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12" /></svg></button>
+			<textarea id="input" rows="1" aria-label="Message"></textarea>
+			<button type="button" class="round" aria-label="Dictate" disabled><svg viewBox="0 0 24 24"><rect x="9.5" y="4" width="5" height="10" rx="2.5" /><path d="M7 11.5a5 5 0 0 0 10 0M12 16.5V20" /></svg></button>
+			<button class="round voice" id="send" aria-label="Start voice chat" disabled><svg viewBox="0 0 24 24" class="wave"><path d="M6 10v4M9 7v10M12 5v14M15 8v8M18 10v4" /></svg><svg viewBox="0 0 24 24" class="arrow"><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
+		</form>
+	</main>
+	<section id="details" aria-label="Bot details" hidden></section>
+	<div id="menu" role="menu" hidden></div>
+	<div id="modal" hidden><div class="dialog" role="dialog" aria-modal="true" aria-label="Settings"></div></div>
+	<div id="keys" hidden><div class="box" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts"></div></div>
+	<div id="add" hidden><form class="box" autocomplete="off"></form></div>
+	<div id="palette" hidden><div class="box"><input id="query" placeholder="Jump to a bot or action" aria-label="Jump to" /><ul id="results"></ul></div></div>
+	<script src="data.js"></script>
+	<script src="app.js"></script>
+</body>
+</html>

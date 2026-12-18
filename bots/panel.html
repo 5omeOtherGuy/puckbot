@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>Bot details</title>
+	<style>
+		:root {
+			color-scheme: light dark;
+			--ink: light-dark(#192637, #eff4fa);
+			--paper: light-dark(#fff, #171c24);
+			--side: light-dark(#f1f5fa, #202734);
+			--line: light-dark(#d6dfe9, #39465a);
+			--muted: light-dark(#50627a, #adc0d6);
+			--accent: light-dark(#1a55ac, #93bdff);
+			--active: light-dark(#dbe9ff, #243f68);
+			--good: light-dark(#116957, #82dcca);
+			--warn: light-dark(#993e0a, #ffbe91);
+			font:
+				15px/1.5 system-ui,
+				sans-serif;
+			color: var(--ink);
+			background: var(--paper);
+			scrollbar-color: var(--muted) var(--side);
+			accent-color: var(--accent);
+			caret-color: var(--accent);
+		}
+		* {
+			box-sizing: border-box;
+			min-width: 0;
+		}
+		body,
+		h1,
+		h2,
+		h3,
+		p {
+			margin: 0;
+		}
+		body {
+			overflow-wrap: anywhere;
+		}
+		::selection {
+			background: var(--active);
+			color: var(--ink);
+		}
+		:focus-visible {
+			outline: 3px solid var(--accent);
+			outline-offset: 3px;
+		}
+		body {
+			display: grid;
+			grid-template-columns: minmax(235px, 24%) 1fr;
+			min-height: 100dvh;
+		}
+		aside {
+			padding: 30px 16px;
+			background: var(--side);
+			border-right: 1px solid var(--line);
+		}
+		header,
+		.line,
+		.item,
+		nav a,
+		.tools {
+			display: flex;
+			align-items: center;
+			gap: 12px;
+		}
+		header {
+			padding: 0 10px 24px;
+		}
+		h1 {
+			font-size: 19px;
+			letter-spacing: -0.025em;
+			line-height: 1.25;
+		}
+		h2 {
+			font-size: 27px;
+			letter-spacing: -0.03em;
+		}
+		h3 {
+			font-size: 17px;
+			margin-top: 30px;
+			padding-bottom: 8px;
+			border-bottom: 1px solid var(--line);
+		}
+		p,
+		small,
+		time,
+		.muted {
+			color: var(--muted);
+		}
+		small,
+		time {
+			font-size: 13px;
+		}
+		time {
+			font-variant-numeric: tabular-nums;
+		}
+		a {
+			color: var(--accent);
+			text-underline-offset: 3px;
+		}
+		button,
+		input,
+		select,
+		textarea {
+			font: inherit;
+			color: inherit;
+		}
+		button,
+		summary {
+			cursor: pointer;
+		}
+		button:disabled {
+			opacity: 0.55;
+			cursor: wait;
+		}
+		button,
+		input:not([type='checkbox']),
+		select,
+		textarea {
+			border: 1px solid var(--line);
+			border-radius: 7px;
+			padding: 9px 12px;
+			background: var(--paper);
+		}
+		button {
+			font-weight: 550;
+			min-height: 44px;
+		}
+		button:hover,
+		summary:hover {
+			color: var(--accent);
+		}
+		button[type='submit'] {
+			background: var(--accent);
+			color: var(--paper);
+			border-color: transparent;
+		}
+		button[type='submit']:hover {
+			filter: brightness(1.1);
+		}
+		#avatar {
+			width: 48px;
+			height: 48px;
+			flex: none;
+			display: grid;
+			place-items: center;
+			position: relative;
+			background: #255998;
+			border-radius: 50%;
+		}
+		#avatar:before,
+		#avatar:after {
+			content: '';
+			position: absolute;
+			top: 39%;
+			left: 30%;
+			height: 23%;
+			width: 10%;
+			background: white;
+			border-radius: 4px;
+		}
+		#avatar:after {
+			left: 60%;
+		}
+		#avatar[data-shape='pebble'] {
+			border-radius: 56% 44% 64% 36%;
+		}
+		#avatar[data-shape='square'] {
+			border-radius: 25%;
+		}
+		#avatar[data-shape='leaf'] {
+			border-radius: 50% 8%;
+		}
+		#avatar[data-color='violet'] {
+			background: #7244b5;
+		}
+		#avatar[data-color='mint'] {
+			background: #147060;
+		}
+		#avatar[data-color='amber'] {
+			background: #aa5005;
+		}
+		#avatar[data-color='rose'] {
+			background: #b43563;
+		}
+		#avatar[data-color='slate'] {
+			background: #44566b;
+		}
+		nav {
+			display: grid;
+			gap: 3px;
+		}
+		nav a {
+			padding: 10px 13px;
+			border-radius: 7px;
+			min-height: 44px;
+			font-weight: 510;
+			color: var(--ink);
+			text-decoration: none;
+		}
+		nav a:hover {
+			background: var(--paper);
+		}
+		nav a[aria-current] {
+			background: var(--active);
+			color: var(--accent);
+			font-weight: 650;
+		}
+		nav svg {
+			width: 19px;
+			height: 19px;
+			stroke: currentColor;
+			stroke-width: 1.7;
+			fill: none;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+		}
+		footer {
+			padding: 20px 12px;
+			font-size: 14px;
+		}
+		footer a {
+			display: block;
+			margin-bottom: 10px;
+		}
+		main {
+			padding: 36px clamp(24px, 5vw, 68px) 60px;
+			max-width: 920px;
+			width: 100%;
+		}
+		.tools {
+			justify-content: space-between;
+		}
+		.item {
+			border-bottom: 1px solid var(--line);
+			padding: 16px 0;
+			align-items: baseline;
+			justify-content: space-between;
+		}
+		.item > div {
+			flex: 1;
+		}
+		.item:last-child {
+			border: 0;
+		}
+		.item small {
+			display: block;
+			margin-top: 4px;
+		}
+		.state {
+			font-weight: 570;
+			font-size: 14px;
+			color: var(--muted);
+		}
+		.ok {
+			color: var(--good);
+		}
+		.warn {
+			color: var(--warn);
+		}
+		.empty {
+			padding: 20px 0;
+		}
+		.prose {
+			white-space: pre-wrap;
+			max-width: 72ch;
+			margin-top: 14px;
+		}
+		.grid {
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+			gap: 16px;
+		}
+		label {
+			display: block;
+			margin: 14px 0 6px;
+			font-weight: 550;
+		}
+		label:has(input[type='checkbox']) {
+			display: flex;
+			align-items: center;
+			gap: 9px;
+			min-height: 44px;
+			margin: 6px 0;
+		}
+		input[type='checkbox'] {
+			width: 19px;
+			height: 19px;
+		}
+		select,
+		textarea,
+		input:not([type='checkbox']) {
+			width: 100%;
+			border-color: var(--muted);
+		}
+		textarea {
+			resize: vertical;
+		}
+		summary {
+			font-weight: 560;
+		}
+		#notice:not(:empty) {
+			padding: 12px 0;
+			font-weight: 520;
+		}
+		.line {
+			margin-top: 18px;
+		}
+		#menu {
+			display: none;
+		}
+		@media (max-width: 710px) {
+			body {
+				display: block;
+			}
+			aside {
+				padding: 15px 18px;
+				border: 0;
+				border-bottom: 1px solid var(--line);
+			}
+			header {
+				padding: 0;
+				gap: 10px;
+			}
+			#avatar {
+				width: 40px;
+				height: 40px;
+			}
+			#menu {
+				display: block;
+				margin-left: auto;
+				background: var(--side);
+			}
+			aside:not(.open) nav,
+			aside:not(.open) footer {
+				display: none;
+			}
+			aside.open nav {
+				margin-top: 14px;
+				grid-template-columns: repeat(2, minmax(0, 1fr));
+			}
+			nav a {
+				gap: 7px;
+				padding: 8px 6px;
+				font-size: 14px;
+			}
+			nav svg {
+				flex: none;
+			}
+			footer {
+				padding: 10px 6px 0;
+			}
+			main {
+				padding: 22px 20px 40px;
+			}
+			h2 {
+				font-size: 24px;
+			}
+			h3 {
+				margin-top: 24px;
+			}
+			input,
+			select,
+			textarea {
+				font-size: 16px;
+			}
+			.item {
+				gap: 9px;
+			}
+			.grid {
+				gap: 10px;
+			}
+		}
+		@media (max-width: 360px) {
+			aside.open nav,
+			.grid {
+				grid-template-columns: 1fr;
+			}
+			.item {
+				flex-wrap: wrap;
+			}
+			.item > div {
+				flex-basis: 100%;
+			}
+		}
+	</style>
+	<aside>
+		<header>
+			<span id="avatar" aria-hidden="true"></span>
+			<div>
+				<h1>Bot details</h1>
+				<small id="role"></small>
+			</div>
+			<button type="button" id="menu" aria-controls="nav" aria-expanded="false">Menu</button>
+		</header>
+		<nav id="nav" aria-label="Bot details"></nav>
+		<footer>
+			<a target="_amp" id="chat">Open chat in Amp</a>
+			<p id="backup"></p>
+		</footer>
+	</aside>
+	<main>
+		<div class="tools">
+			<h2 tabindex="-1">Activity</h2>
+			<button id="reload" type="button">Refresh</button>
+		</div>
+		<div id="notice" role="status">Loading bot details…</div>
+		<div id="view"></div>
+	</main>
+	<script src="/panel.js" defer></script>
+</html>

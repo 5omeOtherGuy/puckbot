@@ -1,0 +1,34 @@
+# Amp workspaces and private bot snapshots
+.amp/in/
+.amp/portals/
+bot.json
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.cred
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.jwk
+*.jwks
+secrets/
+
+# Coordinator state and test output
+state/
+*.db
+*.db-*
+*.sqlite*
+*.log
+coordinator.lock
+amp-bots-*.service
+
+# Local dependencies and caches
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+.DS_Store
