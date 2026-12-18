@@ -8,11 +8,11 @@ Start with the [tester guide](docs/testing.md) for what to try, what leaves your
 
 ## Install it
 
-Use a terminal on your own computer. We tested Linux x64 with glibc and Bun 1.4.4. The bundled Amp CLI also ships for Linux arm64 and macOS on Intel and Apple silicon. On Windows, try Ubuntu in WSL 2. We haven't tested macOS or WSL.
+Use a terminal on your own computer. We tested Linux x64 with glibc and Bun 1.4.4, and macOS 27 on Apple silicon with Bun 1.5.0. The bundled Amp CLI also ships for Linux arm64 and macOS on Intel. On Windows, try Ubuntu in WSL 2. We haven't tested WSL.
 
 1. Sign up for [Amp](https://ampcode.com). You need access to hosted orbs, a model, and a writable [personal plugins repository](https://ampcode.com/settings/plugins). Hobby includes no usage. Buy credits for hosted orbs and Amp-served models, or use a plan with usage included.
 2. Install [Git](https://git-scm.com/downloads) and [set your commit name and email](https://git-scm.com/book/en/v2/Getting-Started-First-Time-Git-Setup). The installer commits the plugin in a temporary clone, so settings limited to this checkout won't apply. Use a shell with Bash, `tar`, and `diff`.
-3. Install [Bun](https://bun.sh) and open a new terminal. Bun's shell installer needs `unzip`. Check `bun --version` and `git --version`. You don't need a separate Amp CLI or Node installation on the tested setup.
+3. Install [Bun](https://bun.sh) and open a new terminal. Bun's shell installer needs `unzip`. Check `bun --version` and `git --version`. On macOS, if the new terminal can't find `bun`, Bun's installer found no `~/.zshrc` to edit: run `echo 'export PATH="$HOME/.bun/bin:$PATH"' >> ~/.zshrc` and open another terminal. If `git --version` asks to install the command line developer tools, accept and wait for it to finish. You don't need a separate Amp CLI or Node installation on the tested setup.
 
 ```sh
 git clone --branch v0.1.0-alpha.1 https://github.com/5omeOtherGuy/puckbot.git
