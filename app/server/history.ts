@@ -12,7 +12,7 @@ export type Message =
 	// The bot created a routine; the text is its name.
 	| { kind: 'routine'; text: string; at: string }
 
-type Block = { type: string; text?: string; name?: string; input?: unknown; run?: { status: string; result?: unknown } }
+type Block = { type: string; text?: string; name?: string; input?: unknown; id?: string; toolUseID?: string; run?: { status?: string; result?: unknown } }
 type Raw = { role: 'user' | 'assistant'; createdAt?: string; content: Block[]; state?: { type?: string }; meta?: Record<string, unknown> }
 export type Thread = {
 	updatedAt?: string; messages: Raw[]; pinned?: boolean; title?: string
@@ -26,10 +26,22 @@ export function parse(thread: Thread, self: string, bots: string[]) {
 	const messages: Message[] = []
 	// After a details-pane edit, the bot's short acknowledgement stays hidden.
 	let quiet = false
+	// Tool calls that create routines, until their results show which ones were made.
+	const creating = new Map<string, string>()
+	const announced = new Set<string>()
 	for (const raw of thread.messages) {
 		const at = raw.createdAt ?? ''
 		const meta = raw.meta ?? {}
 		if (raw.role === 'user') {
+			for (const block of raw.content) {
+				const started = block.type === 'tool_result' && creating.get(block.toolUseID ?? '')
+				if (started && block.run?.status === 'done') {
+					for (const [id, name] of newRoutines(block.run.result, Date.parse(started))) {
+						if (!announced.has(id)) messages.push({ kind: 'routine', text: name, at: started })
+						announced.add(id)
+					}
+				}
+			}
 			// The first text block is what was sent; the plugin's context and Amp's notes follow it.
 			const text = raw.content.find(block => block.type === 'text')?.text?.trim()
 			if (!text) continue
@@ -52,8 +64,7 @@ export function parse(thread: Thread, self: string, bots: string[]) {
 			const text = block.type === 'text' ? shown(block.text ?? '') : ''
 			if (text && !quiet) messages.push({ kind: 'bot', text, at })
 			if (block.type !== 'tool_use') continue
-			const call = (block.input ?? {}) as { action?: unknown; name?: unknown }
-			if (block.name?.endsWith('bot_routine') && call.action === 'create' && typeof call.name === 'string') messages.push({ kind: 'routine', text: call.name, at })
+			if (block.id && createsRoutine(block)) creating.set(block.id, at)
 			const input = JSON.stringify(block.input ?? '')
 			for (const bot of bots) {
 				const last = messages.at(-1)
@@ -66,6 +77,37 @@ export function parse(thread: Thread, self: string, bots: string[]) {
 	const recent = Date.now() - Date.parse(thread.updatedAt ?? last?.createdAt ?? '') < 10 * 60_000
 	const working = recent && (last?.role === 'user' || (last?.role === 'assistant' && last.state?.type !== 'complete'))
 	return { messages, working }
+}
+
+// Bots call bot_routine directly or, more often, from a code_exec script such as
+// `bot_routine({ action: 'create', name, ... })`, where the name may be a variable.
+function createsRoutine(block: Block) {
+	const input = (block.input ?? {}) as { action?: unknown; code?: unknown }
+	if (block.name?.endsWith('bot_routine')) return input.action === 'create'
+	return typeof input.code === 'string' && /bot_routine\s*\(\s*\{[^}]*\baction\s*:\s*(['"`])create\1/.test(input.code)
+}
+
+// The IDs and names of the routines a create call made: records in its result created after the
+// call started. bot_routine returns the new routine's record, possibly nested in a script's own
+// JSON output next to older routines it listed; a refused create returns none. Older plugins
+// left out the creation time, so then any routine still at version 1 counts, once per thread.
+// Records nest as JSON inside strings, so strings that look like JSON are parsed too.
+function newRoutines(result: unknown, since: number) {
+	const names = new Map<string, string>()
+	const visit = (value: unknown, depth: number): void => {
+		if (depth > 8) return
+		if (typeof value === 'string') {
+			if (!/^\s*[[{]/.test(value)) return
+			try { visit(JSON.parse(value), depth + 1) } catch {}
+			return
+		}
+		if (!value || typeof value !== 'object') return
+		const row = value as Record<string, unknown>
+		if (typeof row.id === 'string' && typeof row.name === 'string' && typeof row.state === 'string' && (typeof row.created === 'number' ? row.created >= since - 5_000 : row.version === 1)) names.set(row.id, row.name)
+		for (const child of Object.values(row)) visit(child, depth + 1)
+	}
+	visit(result, 0)
+	return names
 }
 
 // The start of a profile edit sent from the details pane.
