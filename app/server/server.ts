@@ -8,6 +8,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Backup } from './details.ts'
 import { EDIT, SETUP, parse, shown, type Message, type Thread } from './history.ts'
+import { version } from './package.json'
+import { availableUpdate } from './releases.ts'
 
 type Bot = { id: string; name: string; thread: string; backup?: string }
 // edit: a profile change from the details pane, which the chat shows as one line.
@@ -18,8 +20,9 @@ type Card = { kind: string; id: string; [key: string]: unknown }
 type Closed = { card: Card; result: string; at: string }
 
 const port = Number(process.env.PUCKBOT_PORT ?? 8796)
-// The deployed commit, shown in Settings › General › Updates.
 const release = Bun.spawnSync(['git', 'rev-parse', '--short', 'HEAD'], { cwd: import.meta.dir }).stdout.toString().trim()
+let updateCheck: Promise<string | null> | undefined
+let nextCheck = 0
 const allowedLogin = process.env.PUCKBOT_ALLOWED_LOGIN ?? ''
 // How often to check which threads changed, to pick up messages sent from Amp or by routines.
 const pollMs = Number(process.env.PUCKBOT_POLL_MS ?? 3000)
@@ -443,7 +446,21 @@ Bun.serve({
 		// Every change needs the header a cross-site page can't send.
 		if (req.method === 'POST' && req.headers.get('x-puckbot') !== '1') return new Response('forbidden', { status: 403 })
 		if (!botId && req.method === 'POST') return addBot(req)
-		if (!botId) return Response.json([...channels.values()].map(channel => channel.summary()), { headers: { 'x-puckbot-release': release } })
+		if (!botId && req.method === 'GET' && url.searchParams.has('updates')) {
+			if (!updateCheck || Date.now() >= nextCheck) {
+				nextCheck = Date.now() + 60 * 60 * 1000
+				updateCheck = availableUpdate().catch(error => {
+					nextCheck = Date.now() + 60_000
+					throw error
+				})
+			}
+			try {
+				return Response.json({ version, update: await updateCheck })
+			} catch {
+				return new Response('GitHub unavailable', { status: 503 })
+			}
+		}
+		if (!botId) return Response.json([...channels.values()].map(channel => channel.summary()), { headers: { 'x-puckbot-release': release, 'x-puckbot-version': version } })
 		const channel = channels.get(botId)
 		if (!channel) return new Response('unknown bot', { status: 404 })
 

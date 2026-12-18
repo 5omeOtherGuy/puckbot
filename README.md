@@ -4,19 +4,23 @@ Puckbot turns private Amp threads into personal bots, like Grok Bot. Each bot ha
 
 > **This is pre-alpha software.** Use a test bot and keep secrets out of chat. Setup and messages run real Amp turns. You pay for model usage and running orbs according to your [Amp plan](https://ampcode.com/docs/pricing). There may be changes without migration.
 
+Start with the [tester guide](docs/testing.md) for what to try, what leaves your computer, and how to stop a bot. See [release notes](CHANGELOG.md), [known issues](#limitations), and [how to report security problems privately](SECURITY.md).
+
 ## Install it
 
 Use a terminal on your own computer. We tested Linux x64 with glibc and Bun 1.4.4. The bundled Amp CLI also ships for Linux arm64 and macOS on Intel and Apple silicon. On Windows, try Ubuntu in WSL 2. We haven't tested macOS or WSL.
 
 1. Sign up for [Amp](https://ampcode.com). You need access to hosted orbs, a model, and a writable [personal plugins repository](https://ampcode.com/settings/plugins). Hobby includes no usage. Buy credits for hosted orbs and Amp-served models, or use a plan with usage included.
-2. Install [Git](https://git-scm.com/downloads) and [set your commit name and email](https://git-scm.com/book/en/v2/Getting-Started-First-Time-Git-Setup). The installer commits the plugin in a temporary clone, so settings limited to this checkout won't apply.
+2. Install [Git](https://git-scm.com/downloads) and [set your commit name and email](https://git-scm.com/book/en/v2/Getting-Started-First-Time-Git-Setup). The installer commits the plugin in a temporary clone, so settings limited to this checkout won't apply. Use a shell with Bash, `tar`, and `diff`.
 3. Install [Bun](https://bun.sh) and open a new terminal. Bun's shell installer needs `unzip`. Check `bun --version` and `git --version`. You don't need a separate Amp CLI or Node installation on the tested setup.
 
 ```sh
-git clone https://github.com/5omeOtherGuy/puckbot.git
+git clone --branch v0.1.0-alpha.1 https://github.com/5omeOtherGuy/puckbot.git
 cd puckbot
 ./install.sh
 ```
+
+Git's "detached HEAD" message means you have a specific release. That's expected. Use a full Git clone, not the ZIP download.
 
 Keep the terminal open:
 
@@ -26,10 +30,25 @@ Keep the terminal open:
 
 Select **Add a bot**, give it a name and a job such as "Track my reading list", then select **Add bot**. Wait for its greeting. Setup took 35 to 45 seconds in our Linux tests. Try "Use bot_memory to remember that my reading code is lilac" and then "Use bot_memory to recall my reading code."
 
-Stop the server with Ctrl+C. To restart it from the `puckbot` directory, run `bun run --cwd app/server start`. Rerun `./install.sh` to update the plugin. In existing bot threads, use **Reload Configuration** to load the update.
+Stop the server with Ctrl+C. To restart it from the `puckbot` directory, run `bun run --cwd app/server start`. Stopping the server doesn't cancel a turn or a schedule in Amp.
+
+## Update or go back
+
+Open **Amp account → Settings → General → Updates** to check for a newer [GitHub release](https://github.com/5omeOtherGuy/puckbot/releases), including pre-releases. PuckBot doesn't install updates in the background. For email notifications, use **Watch → Custom → Releases** on GitHub.
+
+**Installed before version numbers?** Keep your original folder. Stop the server, then follow [Install it](#install-it) in a different parent folder. Use the same Amp account and state directory. To go back to the unnumbered copy, stop the new server and run `./install.sh` in the original folder. Check the plugin changes before accepting them.
+
+1. Read the release notes for compatibility warnings. Finish pending chats and pause schedules in Amp. Keep a private copy of `~/.local/state/puckbot` or your custom `PUCKBOT_STATE` outside the checkout. Back up important bot data separately with `bot_backup`.
+2. Stop the server with Ctrl+C. In the `puckbot` folder run `./update.sh`. To undo the last successful update in this clone, run `./rollback.sh` instead. Use the same `PUCKBOT_PORT` if you changed it.
+3. Review the plugin changes. Type **y** if you want Amp to use that version for all your bots. If you decline, the script restores the original app. If you customized the plugin, the script stops so you can keep your changes.
+4. Run `bun run --cwd app/server start`. Refresh the browser. In each existing Amp bot thread, run **Reload Configuration**. Check the version in Settings and try recalling your test note before resuming schedules.
+
+Rollback changes the software only. It cannot undo bot actions or restore conversations, memory, or a database changed by a newer version. Both commands need access to Amp. The installer alone uses the current checkout and doesn't fetch updates.
 
 ## Troubleshooting
 
+- If an update was interrupted, stop the server and run `./rollback.sh`. If a push lost its connection, check the `bots/` folder in [Plugins](https://ampcode.com/settings/plugins) before retrying. Run `./install.sh` to repair the checked-out version only if you want its plugin to replace that folder.
+- If Settings can't reach GitHub, continue chatting and check again later. For other problems, [file a bug or suggest an improvement](https://github.com/5omeOtherGuy/puckbot/issues/new/choose). Reports are public. Leave out credentials, chat text, and private links.
 - If `bun` or `amp` isn't on your path, run `export PATH="$HOME/.bun/bin:$PWD/app/server/node_modules/.bin:$PATH"` from the `puckbot` directory after installing dependencies. The bundled `amp` is available inside the installer and `bun run`, not in a new shell.
 - If sign-in stalls, run `amp login` in a terminal and confirm in your browser. For headless use, set `AMP_API_KEY` from an [Amp access token](https://ampcode.com/docs/cli/execute-mode) in the server environment. It overrides any saved login. Keep it out of chat and Git.
 - If the plugin clone or push fails, check `amp plugins repositories --json` and `amp clone user-plugins` in a fresh directory. Check your account and write access in [Plugins](https://ampcode.com/settings/plugins). If the repository requires signed commits, configure Git signing before rerunning the installer. A failed push doesn't install the plugin.
@@ -99,6 +118,7 @@ bun test bots
 ```
 
 The tests use temporary databases, local Git repositories and simulated Amp calls. They need no account.
+On Linux, run `bash tests/update.sh` to test an upgrade and rollback with temporary releases and plugins. It needs `script` from util-linux.
 
 ## Remove it
 
@@ -118,3 +138,7 @@ git -C ../puckbot-plugin-removal push
 ```
 
 3. Delete the temporary plugins clone and the `puckbot` checkout when you no longer need them. To remove local bot links, avatars and cached backups, delete `~/.local/state/puckbot` or your custom `PUCKBOT_STATE` directory. This leaves your Amp login and Git credential helper in place.
+
+## License
+
+Puckbot is [MIT licensed](LICENSE). Use it, change it, share it, or include it in another product, including a commercial one. Keep the copyright and license notice with copies or substantial portions. Amp's service, CLI, SDK, and avatar artwork have their own terms.

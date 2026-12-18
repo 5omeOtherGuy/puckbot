@@ -1,0 +1,27 @@
+name: Release checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install locked dependencies and check the bundled CLI
+        working-directory: app/server
+        run: |
+          bun install --frozen-lockfile
+          node_modules/.bin/amp --version
+      - run: bun test bots
+      - run: bash tests/update.sh
+      - name: Check the version and release notes
+        run: |
+          version=$(bun -p 'require("./app/server/package.json").version')
+          grep -Fx "## $version" CHANGELOG.md
+          grep -F "git clone --branch v$version " README.md
+          if [[ $GITHUB_REF_TYPE == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi

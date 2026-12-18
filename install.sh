@@ -34,10 +34,22 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 (cd "$work" && amp clone user-plugins plugins) || fail "Could not clone your personal plugins. Run app/server/node_modules/.bin/amp plugins repositories to check access."
 plugins=$work/plugins
-# Everything the plugin needs at runtime; the tests stay here.
+# Copy only release files, never ignored files such as a local .env.
+plugin_files() {
+	git archive "$1" LICENSE bots | tar -x -C "$2"
+	mv "$2/LICENSE" "$2/bots/LICENSE"
+	rm -rf "$2/bots/tests"
+}
+plugin_files HEAD "$work"
+if [[ ${1:-} == --sync && -e $plugins/bots ]]; then
+	mkdir "$work/previous"
+	plugin_files "$2" "$work/previous"
+	if ! diff -qr "$plugins/bots" "$work/previous/bots" >/dev/null && ! diff -qr "$plugins/bots" "$work/bots" >/dev/null; then
+		fail "Your personal bots plugin has separate changes. Review them before replacing it with ./install.sh."
+	fi
+fi
 rm -rf "$plugins/bots"
-cp -R "$repo/bots" "$plugins/bots"
-rm -rf "$plugins/bots/tests"
+mv "$work/bots" "$plugins/bots"
 if [[ -z $(git -C "$plugins" status --porcelain -- bots) ]]; then
 	echo "The bots plugin is already up to date."
 else
@@ -49,12 +61,14 @@ else
 		git -C "$plugins" push -q || fail "Push failed. Your personal plugins repository may require signed commits."
 		echo "Installed. Threads that are already open load it after 'Reload Configuration'."
 	else
+		[[ ${1:-} != --sync ]] || fail "Plugin change declined."
 		echo "Skipped. PuckBot cannot set up new bots until the plugin is installed."
 	fi
 fi
 
 rm -rf "$work"
 trap - EXIT
+if [[ ${1:-} == --sync ]]; then exit 0; fi
 say "3/3 Starting PuckBot"
 echo "Open http://localhost:$port in your browser and select Add a bot. Press Ctrl+C to stop."
 echo "Start it again later with: bun run --cwd '$repo/app/server' start"

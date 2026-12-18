@@ -41,7 +41,8 @@ This replaces the Host check with a check of the `Tailscale-User-Login` header. 
 
 | Request | Returns |
 | --- | --- |
-| `GET /api/` | Each bot's ID, name, thread, last preview and reply count. `X-PuckBot-Release` names the running commit |
+| `GET /api/` | Each bot's ID, name, thread, last preview and reply count. `X-PuckBot-Release` names the running commit and `X-PuckBot-Version` gives the app version |
+| `GET /api/?updates` | Installed version and newer published version, or `null` for no update. The server caches GitHub results for one hour and errors for one minute. |
 | `POST /api/` | Adds a bot, as described above |
 | `GET /api/<bot>/messages` | The last 200 parsed messages and the history version |
 | `GET /api/<bot>/conversation?with=<thread>` | Everything this bot and another thread said to each other |

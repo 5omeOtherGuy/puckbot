@@ -460,7 +460,7 @@ async function send(text) {
 // Sidebar: names, previews and unread dots for every bot.
 async function refreshBots() {
 	const response = await fetch('/api/')
-	state.release = response.headers.get('x-puckbot-release') ?? ''
+	state.release = response.headers.get('x-puckbot-version') ?? ''
 	const list = await response.json()
 	for (const b of list) {
 		const known = bot(b.id)
@@ -505,6 +505,8 @@ function showMenu(items, x, y, above = false) {
 	$('menu').style.top = `${above ? Math.max(8, y - box.height - 8) : Math.min(y, innerHeight - box.height - 8)}px`
 }
 
+const project = 'https://github.com/5omeOtherGuy/puckbot'
+const changelog = `${project}/blob/main/CHANGELOG.md`
 // Account menu, in Grok Bot's order. Items PuckBot has no equivalent for stay visible but disabled.
 function accountMenu(event) {
 	event.stopPropagation()
@@ -514,7 +516,7 @@ function accountMenu(event) {
 		['sub', 'Amp account · usage in Amp settings'],
 		'-',
 		['Get the iOS App', 'M8 3h8v18H8zM11 18h2', null],
-		['Changelog', 'M6 4h12v16H6zM9 8h6M9 12h6M9 16h4', null],
+		['Changelog', 'M6 4h12v16H6zM9 8h6M9 12h6M9 16h4', () => window.open(changelog, '_blank', 'noopener,noreferrer')],
 		['Keyboard shortcuts', 'M3 7h18v10H3zM7 11h1M11 11h1M15 11h1M8 14h8', openShortcuts],
 		'-',
 		['Settings', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4', () => openSettings('General')],
@@ -567,6 +569,22 @@ function toggle(label, on, onchange, ariaLabel = label) {
 	const button = el('button', { className: `toggle${on ? ' on' : ''}`, role: 'switch', ariaChecked: String(on), ariaLabel, onclick: () => onchange(!on) })
 	return row(label, button)
 }
+function updates() {
+	const title = el('span', { textContent: `Version ${state.release || 'unknown'}` })
+	const status = el('small', { role: 'status', textContent: 'Checking GitHub for updates…' })
+	const link = el('a', { href: changelog, target: '_blank', rel: 'noopener noreferrer', textContent: 'Changelog' })
+	fetch('/api/?updates').then(async response => {
+		if (!response.ok) throw new Error()
+		const { version, update } = await response.json()
+		title.textContent = `Version ${version}`
+		status.textContent = update ? `${update} is available. Stop PuckBot and run ./update.sh in the puckbot folder.` : 'No newer release on GitHub.'
+		if (update) {
+			link.href = `${project}/releases/tag/v${update}`
+			link.textContent = 'Release notes'
+		}
+	}).catch(() => { status.textContent = 'Couldn’t check GitHub. Try again later.' })
+	return el('div', { className: 'set updates' }, row([title, status], link))
+}
 function renderSettings() {
 	const b = bot(state.open)
 	const data = b && info[b.id]
@@ -589,7 +607,7 @@ function renderSettings() {
 				toggle(['Send message with', ...keys('Ctrl', 'Enter')], settings.ctrlEnter, v => { settings.ctrlEnter = v; save(); renderSettings() }, 'Send message with Ctrl+Enter'),
 				select_('Microphone', '', [['', 'System default']], () => {}, { disabled: true })),
 			el('h5', { textContent: 'Updates' }),
-			el('div', { className: 'set' }, row(`Version ${state.release || 'unknown'}`, null, 'Reload the page after you update PuckBot')),
+			updates(),
 		],
 		Bot: () => !b ? [el('p', { className: 'later', textContent: 'Add a bot first.' })] : [
 			el('h5', { textContent: 'Personalization' }),
