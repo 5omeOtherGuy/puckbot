@@ -2,7 +2,7 @@
 
 ## The thread owns the bot
 
-Amp runs the conversation and controls access. The [plugin](../bots/index.ts) checks the thread's owner, sharing, and archive status. At the start of a turn, the bot gets its profile, recent notes, and summaries of open work. It can look up older information with [tools](plugin.md).
+Amp runs the conversation and controls access. The [plugin](../bots/index.ts) checks the thread's owner, sharing, and archive status. At the start of a conversation and again after Amp compacts it, the bot gets its profile, recent notes, and summaries of open work; later turns in the same window receive only changed guidance and new inbox, group, or warning updates. It can look up older information with [tools](plugin.md).
 
 For example, Editor can queue a proofread and assign a worker. The worker gets the brief and the bot's instructions. A text worker cannot browse the parent's notes. A page worker can edit one assigned page. Completion moves the task to review. Editor checks the result before closing it.
 

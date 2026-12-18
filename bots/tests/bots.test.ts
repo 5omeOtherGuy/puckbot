@@ -55,6 +55,7 @@ async function host(root = scratch(), user = 'owner', sent: string[] = []) {
 	const children: ThreadID[] = [beta, gamma]
 	const reply = Promise.withResolvers<void>()
 	const transcript = new Map<ThreadID, string[]>()
+	const windows = new Map<ThreadID, string | null | Error>()
 	const runners: string[] = []
 	const connector = new Map<string, (args: Record<string, unknown>) => unknown>()
 	const native: PluginTools = {
@@ -82,9 +83,16 @@ async function host(root = scratch(), user = 'owner', sent: string[] = []) {
 		},
 		parentThreadID: async () => parent,
 		waitForResponse: () => reply.promise,
-		messages: async () => (transcript.get(id) ?? sent).map((text, i) => ({
-			role: transcript.has(id) && i % 2 ? 'assistant' : 'user', content: [{ type: 'text', text }],
-		})),
+		messages: async (options?: { from?: string; limit?: number }) => {
+			if (options?.from === 'start' && options.limit === 1 && windows.has(id)) {
+				const head = windows.get(id)!
+				if (head instanceof Error) throw head
+				return head === null ? [] : [{ id: head, role: 'user', content: [] }]
+			}
+			return (transcript.get(id) ?? sent).map((text, i) => ({
+				role: transcript.has(id) && i % 2 ? 'assistant' : 'user', content: [{ type: 'text', text }],
+			}))
+		},
 		appendUserMessage: async ({ content }: { content: string }, options?: { steer?: boolean }) => {
 			if (failure === 'before') throw new Error('offline')
 			steering.push(!!options?.steer)
@@ -117,7 +125,7 @@ async function host(root = scratch(), user = 'owner', sent: string[] = []) {
 	}
 	await bots(api as unknown as PluginAPI)
 	return {
-		sent, webhook, access, states, runners, ai, requests, steering, canceled, lostStop, transcript, reply, connector,
+		sent, webhook, access, states, runners, ai, requests, steering, canceled, lostStop, transcript, windows, reply, connector,
 		output(id: ThreadID, tool: string, output: unknown) { return result({ thread: { id }, tool, status: 'done', output }) },
 		setParent(id: ThreadID | null) { parent = id },
 		failAppend(when: 'before' | 'after') { failure = when },
@@ -1810,3 +1818,88 @@ test('signed wake only runs the saved task, once per nonce, including after relo
 		expect(resumed.sent).toHaveLength(1)
 	}
 })
+
+test('wake briefing sends once per compaction window, survives reload, and delivers live deltas', async () => {
+	const { remote } = projectFixture()
+	const root = scratch()
+	const key = crypto.randomUUID()
+	process.env.AMP_BOT_WAKE_SECRET = key
+	process.env.AMP_BOT_WAKE_THREAD = alpha
+	process.env.AMP_BOT_INBOX = 'fixture'
+	const h = await host(root)
+	h.connector.set('fixture.pending_wakes', () => ({ structuredContent: { result: [] } }))
+	await h.call(alpha, 'bot_profile', { ...profile, inbox: true, team: connect.project })
+	await h.call(beta, 'bot_profile', { ...profile, name: 'Planner', team: connect.project })
+	await h.call(alpha, 'bot_roster', { action: 'link', name: 'Planner', thread: beta })
+	await h.call(beta, 'bot_roster', { action: 'link', name: 'Editor', thread: alpha })
+	await h.call(alpha, 'bot_backup', connect)
+	await h.call(alpha, 'bot_memory', { action: 'remember', value: 'Print proof due Friday.' })
+	await h.call(alpha, 'bot_memory', { action: 'remember', type: 'user_profile', value: 'Prefers concise replies.' })
+	await h.call(alpha, 'bot_task', { action: 'create', body: 'Check the cover' })
+	await h.call(alpha, 'bot_library', { action: 'write', kind: 'skill', name: 'proof', description: 'Check proofs', body: 'Read twice.' })
+	await h.call(alpha, 'bot_group', { action: 'join', name: 'Print' })
+	await h.call(beta, 'bot_group', { action: 'join', name: 'Print' })
+
+	h.windows.set(alpha, null)
+	const turn1 = await h.wake(alpha, 1)
+	for (const item of ['You are Editor', 'Print proof due Friday.', 'Prefers concise replies.', 'Check the cover', 'proof', 'Planner', 'Use bot_memory']) {
+		expect(turn1).toContain(item)
+	}
+	await h.finish(alpha, 1, 'cancelled')
+	expect(await h.wake(alpha, 1)).toContain('You are Editor')
+	await h.finish(alpha, 1, 'error')
+	expect(await h.wake(alpha, 1)).toContain('You are Editor')
+	await h.finish(alpha, 1)
+
+	h.windows.set(alpha, '1')
+	expect(await h.wake(alpha, 2)).toBeUndefined()
+	await h.finish(alpha, 2)
+
+	const reloaded = await host(root)
+	reloaded.connector.set('fixture.pending_wakes', () => ({ structuredContent: { result: [] } }))
+	reloaded.windows.set(alpha, '1')
+	expect(await reloaded.wake(alpha, 3)).toBeUndefined()
+	await reloaded.finish(alpha, 3)
+
+	await reloaded.call(alpha, 'bot_profile', { title: 'Copy Desk', wake: 'Check inbox' })
+	const afterEdit = await reloaded.wake(alpha, 4)
+	expect(afterEdit).toContain('Profile updated.')
+	expect(afterEdit).toContain('Editor (Copy Desk)')
+	expect(afterEdit).toContain('fixture.wake_events')
+	expect(afterEdit).not.toContain('Print proof due Friday.')
+	expect(afterEdit).not.toContain('Use bot_memory')
+	await reloaded.finish(alpha, 4)
+	expect(await reloaded.wake(alpha, 5)).toBeUndefined()
+
+	await reloaded.call(beta, 'bot_mail', { name: 'Editor', project: connect.project, id: 'm-1', body: 'New layout ready.' })
+	await reloaded.wake(beta, 1)
+	await reloaded.call(beta, 'bot_group', { action: 'post', name: 'Print', id: 'p-1', body: 'Room ping.' })
+	const live = await reloaded.wake(alpha, 6)
+	expect(live).toContain('New layout ready.')
+	expect(live).toContain('Room ping.')
+	expect(live).not.toContain('You are Editor')
+	expect(live).not.toContain('Prefers concise replies.')
+	expect(live).not.toContain('Use bot_memory')
+	await reloaded.finish(alpha, 6)
+	expect(await reloaded.wake(alpha, 7)).toBeUndefined()
+
+	reloaded.windows.set(alpha, new Error('temporary failure'))
+	expect(await reloaded.wake(alpha, 8)).toContain('You are Editor')
+	await reloaded.finish(alpha, 8)
+	reloaded.windows.set(alpha, '1')
+	expect(await reloaded.wake(alpha, 9)).toBeUndefined()
+
+	reloaded.windows.set(alpha, 'summary-10')
+	const compacted = await reloaded.wake(alpha, 10)
+	for (const item of ['You are Editor', 'Print proof due Friday.', 'Prefers concise replies.', 'Check the cover', 'Use bot_memory']) {
+		expect(compacted).toContain(item)
+	}
+	await reloaded.finish(alpha, 10)
+	expect(await reloaded.wake(alpha, 11)).toBeUndefined()
+
+	expect(remote('show', 'HEAD:bot.json')).not.toContain('summary-10')
+	const restored = await host()
+	restored.windows.set(alpha, 'summary-10')
+	await restored.call(alpha, 'bot_backup', recover)
+	expect(await restored.wake(alpha, 12)).toContain('You are Editor')
+}, 15000)
