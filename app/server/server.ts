@@ -60,6 +60,11 @@ const bots = new Map<string, Bot>(
 			return [id, { id, name, thread, backup }]
 		}),
 )
+// Sidebar choices and message reactions, per bot. They are PuckBot's own and the bots never see them.
+type Prefs = { hidden?: boolean; reactions?: Record<string, string> }
+const prefsFile = join(stateDir, 'prefs.json')
+const prefs: Record<string, Prefs> = existsSync(prefsFile) ? await Bun.file(prefsFile).json() : {}
+const REACTIONS = ['👍', '👎', '❤️', '😂', '🎉']
 
 class BotChannel {
 	queue: Job[] = []
@@ -122,7 +127,7 @@ class BotChannel {
 		const { messages, version, working } = this.snapshot
 		const last = messages.findLast(m => m.kind === 'me' || m.kind === 'bot')
 		const replies = messages.filter(m => m.kind === 'bot').length
-		return { id: this.bot.id, name: this.bot.name, thread: this.bot.thread, puck: pucks[this.bot.id], version, working, replies, cards: this.cards.length, preview: last && 'text' in last ? last.text.slice(0, 120) : '' }
+		return { id: this.bot.id, name: this.bot.name, thread: this.bot.thread, puck: pucks[this.bot.id], hidden: !!prefs[this.bot.id]?.hidden, version, working, replies, cards: this.cards.length, preview: last && 'text' in last ? last.text.slice(0, 120) : '' }
 	}
 
 	emit(type: string, data: Record<string, unknown>) {
@@ -472,7 +477,7 @@ Bun.serve({
 			if (!channel.snapshot.version) await channel.refresh()
 			const { messages, version, through, working } = channel.snapshot
 			const recent = messages.slice(-historyLimit)
-			return Response.json({ version, through, working, names: names(recent), messages: recent, cards: channel.cards, closed: channel.closed })
+			return Response.json({ version, through, working, names: names(recent), messages: recent, reactions: prefs[channel.bot.id]?.reactions ?? {}, cards: channel.cards, closed: channel.closed })
 		}
 		if (action === 'cards' && req.method === 'POST' && desk) return decide(channel, req)
 		if (action === 'conversation' && req.method === 'GET') {
@@ -496,6 +501,27 @@ Bun.serve({
 			if (typeof puck !== 'string' || !/^[a-z0-9-]{1,64}$/.test(puck)) return new Response('unknown puck', { status: 400 })
 			pucks[channel.bot.id] = puck
 			await saveJSON(pucksFile, pucks)
+			return Response.json(channel.summary())
+		}
+		// { hidden } or { react: { key, emoji } }; an empty emoji removes the reaction.
+		if (action === 'prefs' && req.method === 'POST') {
+			const body = (await req.json().catch(() => ({}))) as { hidden?: unknown; react?: { key?: unknown; emoji?: unknown } }
+			const mine = (prefs[channel.bot.id] ??= {})
+			if (body.hidden !== undefined) {
+				if (typeof body.hidden !== 'boolean') return new Response('bad hidden', { status: 400 })
+				mine.hidden = body.hidden
+			}
+			if (body.react !== undefined) {
+				const { key, emoji } = body.react ?? {}
+				if (typeof key !== 'string' || !/^[\w:.+-]{1,64}$/.test(key) || typeof emoji !== 'string' || (emoji && !REACTIONS.includes(emoji))) {
+					return new Response('bad reaction', { status: 400 })
+				}
+				mine.reactions ??= {}
+				if (emoji) mine.reactions[key] = emoji
+				else delete mine.reactions[key]
+				channel.emit('reactions', { reactions: mine.reactions })
+			}
+			await saveJSON(prefsFile, prefs)
 			return Response.json(channel.summary())
 		}
 		// A profile edit is a short turn in the bot's own thread: the bot calls bot_profile, which

@@ -1,6 +1,7 @@
 // PuckBot shell: bots, history and live replies come from the PuckBot server on this computer.
 const $ = id => document.getElementById(id)
-const state = { open: HOME, details: false, query: '', pick: 0 }
+// open: the bot whose chat is showing; ?bot= opens another one, as Grok Bot's New window does.
+const state = { open: new URLSearchParams(location.search).get('bot') ?? HOME, details: false, query: '', pick: 0, showHidden: false, back: [], forward: [] }
 let bots = []
 const bot = id => bots.find(b => b.id === id)
 // Per bot: history from the server, plus the sends it doesn't contain yet.
@@ -74,15 +75,19 @@ function renderSidebar() {
 	$('home').toggleAttribute('aria-current', state.open === home.id)
 	$('home').onclick = () => select(home.id)
 	$('home').oncontextmenu = e => menu(e, home)
-	const rows = bots.filter(b => b !== home).map(b => {
-		const row = el('button', { className: 'row', onclick: () => select(b.id), oncontextmenu: e => menu(e, b) },
+	const row = b => {
+		const button = el('button', { className: 'row', title: b.name, onclick: () => select(b.id), oncontextmenu: e => menu(e, b) },
 			puck(b), el('div', {}, el('b', { textContent: b.name }), el('span', { textContent: b.preview.split('\n')[0].replace(/[*`#]/g, '') })),
 			(unread(b) || b.cards) && state.open !== b.id ? el('i', { className: 'dot', ariaLabel: b.cards ? 'Needs your decision' : 'Unread' }) : null)
-		row.toggleAttribute('aria-current', state.open === b.id)
-		return el('li', {}, row)
-	})
-	rows.push(el('li', {}, el('div', { className: 'hidden-head' }, el('span', { textContent: 'Hidden Bots' }), el('span', { textContent: '0' }))))
-	$('roster').replaceChildren(...rows)
+		button.toggleAttribute('aria-current', state.open === b.id)
+		return el('li', {}, button)
+	}
+	const others = bots.filter(b => b !== home)
+	const hidden = others.filter(b => b.hidden)
+	// Hidden Bots: a header with the count that opens the list, as in Grok Bot.
+	const head = el('button', { className: 'hidden-head', ariaExpanded: String(state.showHidden), onclick: () => { state.showHidden = !state.showHidden; renderSidebar() } },
+		el('span', {}, 'Hidden Bots', state.showHidden ? svg('m6 9 6 6 6-6') : null), state.showHidden ? null : el('span', { textContent: String(hidden.length) }))
+	$('roster').replaceChildren(...others.filter(b => !b.hidden).map(row), el('li', {}, head), ...(state.showHidden ? hidden.map(row) : []))
 }
 
 // The thread's name for "Message from" lines, with a Puck when it is one of the bots.
@@ -90,12 +95,67 @@ function sender(thread, names) {
 	const peer = bots.find(b => b.thread === thread)
 	return peer ? [puck(peer, 'mini'), peer.name] : [names[thread] ?? 'another thread']
 }
-function bubble(m, b, names = {}) {
-	if (m.kind === 'me') return [el('li', { className: 'bubble me', textContent: m.text })]
+// key: the message's place in the bot's history, which reactions are saved under. Unsent messages have none.
+function bubble(m, b, names = {}, key) {
+	if (m.kind === 'me') {
+		// A reply starts with a Markdown quote; show the quote above the words.
+		const [, quoted, rest] = m.text.match(/^((?:> .*(?:\n|$))+)\n*([\s\S]*)$/) ?? [, '', m.text]
+		return [actions(el('li', { className: 'bubble me' }, quoted ? el('blockquote', { textContent: quoted.replace(/^> /gm, '').trim() }) : null, rest), b, m, key)]
+	}
 	if (m.kind === 'wake' || m.kind === 'closed') return [el('li', { className: 'line', textContent: m.text })]
+	if (m.kind === 'routine') return [el('li', { className: 'line' }, 'Created routine ', el('span', { className: 'routine' }, svg('M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2'), m.text))]
 	if (m.kind === 'from' || m.kind === 'to') return [el('li', { className: 'line' },
 		el('button', { className: 'link', onclick: () => openConversation(b, m.thread) }, m.kind === 'from' ? 'Message from ' : 'Messaged ', ...sender(m.thread, names)))]
-	return [el('li', { className: 'bubble' }, md(m.text))]
+	return [actions(el('li', { className: 'bubble' }, md(m.text)), b, m, key)]
+}
+
+// Grok Bot's message actions: react, reply and more, beside the bubble on hover. A reaction sits on the bubble's edge.
+const EMOJI = ['👍', '👎', '❤️', '😂', '🎉']
+function actions(li, b, m, key) {
+	const reaction = key && chatFor(b.id).reactions?.[key]
+	li.append(el('div', { className: 'acts' },
+		key ? el('button', { ariaLabel: 'React', title: 'React', onclick: e => reactPicker(e, b, key) }, svg('M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01')) : null,
+		el('button', { ariaLabel: 'Reply', title: 'Reply', onclick: () => quote(m.text) }, svg('M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2')),
+		el('button', { ariaLabel: 'More', title: 'More', onclick: e => {
+			e.stopPropagation()
+			const box = e.currentTarget.getBoundingClientRect()
+			place(showItems([['Copy', 'M8 8h12v12H8zM4 16V4h12', () => navigator.clipboard?.writeText(m.text)]]), box.left, box.bottom + 6)
+		} },
+			svg('M5 12h.01M12 12h.01M19 12h.01'))))
+	if (reaction) {
+		li.classList.add('reacted')
+		li.append(el('button', { className: 'reaction', textContent: reaction, title: 'Remove reaction', onclick: () => react(b, key, '') }))
+	}
+	// Phones have no hover: a tap shows the actions.
+	li.onclick = e => { if (matchMedia('(hover: none)').matches && !e.target.closest('a, button')) li.classList.toggle('touched') }
+	return li
+}
+function reactPicker(event, b, key) {
+	event.stopPropagation()
+	const current = chatFor(b.id).reactions?.[key]
+	$('menu').replaceChildren(el('div', { className: 'emoji' }, ...EMOJI.map(emoji => {
+		const button = el('button', { textContent: emoji, ariaLabel: emoji, onclick: () => { closeMenu(); react(b, key, emoji === current ? '' : emoji) } })
+		button.setAttribute('aria-pressed', String(emoji === current))
+		return button
+	})))
+	$('menu').hidden = false
+	const box = event.currentTarget.getBoundingClientRect()
+	place($('menu'), box.left - 8, box.bottom + 8)
+}
+// Reactions are saved on the PuckBot server for every device. The bot doesn't see them.
+async function react(b, key, emoji) {
+	const chat = chatFor(b.id)
+	chat.reactions = { ...chat.reactions }
+	if (emoji) chat.reactions[key] = emoji
+	else delete chat.reactions[key]
+	renderChat()
+	await fetch(`/api/${b.id}/prefs`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-puckbot': '1' }, body: JSON.stringify({ react: { key, emoji } }) }).catch(() => null)
+}
+// Grok Bot's time lines read like "Tue, Dec 15 5:27 PM".
+function stamp(at) {
+	const date = new Date(at)
+	const day = date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) })
+	return `${day} ${date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
 }
 
 // Owner desk cards: drafts, approvals and questions the coordinator holds for this bot.
@@ -224,7 +284,19 @@ function renderChat() {
 		const i = timeline.findIndex(m => m.at > c.at)
 		timeline.splice(i < 0 ? timeline.length : i, 0, { kind: 'closed', text: `${cardTitle(c.card)} · ${c.result}`, at: c.at })
 	}
-	const items = timeline.flatMap(m => bubble(m, b, chat.names))
+	// A grey time line starts each day and follows any hour-long pause; a message's key counts the messages before it at the same time.
+	const items = []
+	const counts = {}
+	let last
+	for (const m of timeline) {
+		const t = m.at ? Date.parse(m.at) : NaN
+		if (t && (!last || new Date(t).toDateString() !== new Date(last).toDateString() || t - last > 3_600_000)) {
+			items.push(el('li', { className: 'line day', textContent: stamp(m.at) }))
+		}
+		if (t) last = t
+		const key = (m.kind === 'me' || m.kind === 'bot') && m.at ? `${m.at}:${counts[m.at] = (counts[m.at] ?? 0) + 1}` : undefined
+		items.push(...bubble(m, b, chat.names, key))
+	}
 	for (const job of chat.jobs.values()) {
 		if (job.edit) {
 			items.push(el('li', { className: `line${job.error ? ' error' : job.state === 'done' ? '' : ' thinking'}`,
@@ -356,8 +428,13 @@ function svg(d) {
 
 function render() { renderSidebar(); renderChat(); renderDetails() }
 
-function select(id) {
+// The bots in sidebar order: home first, then the visible rows. Ctrl+1–9 and Alt+↑/↓ follow it.
+const order = () => { const home = bot(HOME) ?? bots[0]; return [home, ...bots.filter(b => b !== home && !b.hidden)].filter(Boolean) }
+function select(id, how = 'go') {
+	// Back and forward (Ctrl+[ and Ctrl+]) step through the bots opened before, like a browser.
+	if (id !== state.open && how === 'go') { state.back.push(state.open); state.forward = [] }
 	state.open = id
+	history.replaceState(null, '', id === HOME ? '/' : `/?bot=${encodeURIComponent(id)}`)
 	$('convo').hidden = true
 	if (chats[id]) chats[id].jump = true
 	document.body.classList.add('open')
@@ -400,9 +477,9 @@ let source
 async function load(id) {
 	const response = await fetch(`/api/${id}/messages`)
 	if (!response.ok) throw new Error(`history ${response.status}`)
-	const { messages, through, working, names, cards, closed } = await response.json()
+	const { messages, through, working, names, cards, closed, reactions } = await response.json()
 	const chat = chatFor(id)
-	Object.assign(chat, { messages, working, names, cards, closed })
+	Object.assign(chat, { messages, working, names, cards, closed, reactions })
 	for (const [key, job] of chat.jobs) if (job.doneAt && job.doneAt <= through) chat.jobs.delete(key)
 	if (!chat.loaded) chat.jump = true
 	chat.loaded = true
@@ -425,6 +502,10 @@ function onEvent(id, e) {
 		refreshBots().then(render).catch(() => {})
 		if (info[id]) loadDetails(id)
 		return
+	}
+	if (e.type === 'reactions') {
+		chat.reactions = e.reactions
+		return void (id === state.open && renderChat())
 	}
 	if (e.type === 'cards') {
 		Object.assign(chat, { cards: e.cards, closed: e.closed })
@@ -476,23 +557,41 @@ async function refreshBots() {
 	renderSidebar()
 }
 
+// Sidebar choices live on the server, so the phone and the desktop agree.
+async function setPref(b, change) {
+	Object.assign(b, change)
+	renderSidebar()
+	const response = await fetch(`/api/${b.id}/prefs`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-puckbot': '1' }, body: JSON.stringify(change) }).catch(() => null)
+	if (response?.ok) Object.assign(b, await response.json())
+	renderSidebar()
+}
+// Unread here means "the newest reply is unseen", as Grok Bot's Mark as unread does.
+const toggleUnread = b => (unread(b) ? markSeen(b) : markSeen(b, b.replies - 1))
+function rename(b) {
+	select(b.id)
+	state.details = true
+	state.tab = 'Activity'
+	startEdit(b)
+}
 function menu(event, b) {
 	event.preventDefault()
+	const home = b.id === (bot(HOME) ?? bots[0])?.id
 	const items = [
-		['Pin', 'M12 17v5M8 3h8l-1 6 3 4H6l3-4z', null],
-		['Move to new section', 'M4 6h6l2 2h8v10H4z', null],
-		['Mark as unread', 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4z', b.id === state.open ? null : () => markSeen(b, b.replies - 1)],
-		['New window', 'M4 7h12v12H4zM8 3h12v12', null], '-',
-		['Rename Bot', 'M4 20h4L19 9l-4-4L4 16z', null], '-',
+		...(b.hidden ? [] : [['Pin', 'M12 17v5M8 3h8l-1 6 3 4H6l3-4z', null], ['Move to new section', 'M4 6h6l2 2h8v10H4z', null]]),
+		[unread(b) ? 'Mark as read' : 'Mark as unread', 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4z', b.replies ? () => toggleUnread(b) : null],
+		['New window', 'M4 7h12v12H4zM8 3h12v12', () => open(`/?bot=${encodeURIComponent(b.id)}`, '_blank', 'noopener')], '-',
+		['Rename Bot', 'M4 20h4L19 9l-4-4L4 16z', () => rename(b)], '-',
 		['Copy conversation ID', 'M8 8h12v12H8zM4 16V4h12', () => navigator.clipboard?.writeText(b.thread)], '-',
-		['Hide from sidebar', 'M3 3l18 18M10.6 6.1A9 9 0 0 1 21 12a10 10 0 0 1-2.3 3M6.6 6.6A10 10 0 0 0 3 12a9 9 0 0 0 11.4 5.9', null],
+		b.hidden ? ['Show in sidebar', 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', () => setPref(b, { hidden: false })]
+			: ['Hide from sidebar', 'M3 3l18 18M10.6 6.1A9 9 0 0 1 21 12a10 10 0 0 1-2.3 3M6.6 6.6A10 10 0 0 0 3 12a9 9 0 0 0 11.4 5.9', home ? null : () => setPref(b, { hidden: true })],
 		['Delete', 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', null, 'danger'],
 	]
 	showMenu(items, event.clientX, event.clientY)
 }
 
 // Items: '-' for a divider, ['sub', text] for a muted line, or [label, icon path, action, class].
-function showMenu(items, x, y, above = false) {
+function showMenu(items, x, y, above = false) { place(showItems(items), x, y, above) }
+function showItems(items) {
 	$('menu').replaceChildren(...items.map(item => item === '-' ? el('hr')
 		: item[0] === 'sub' ? el('span', { className: 'sub', textContent: item[1] })
 		: el('button', {
@@ -500,9 +599,12 @@ function showMenu(items, x, y, above = false) {
 			onclick: () => { closeMenu(); item[2](); render() },
 		}, svg(item[1]), item[0])))
 	$('menu').hidden = false
-	const box = $('menu').getBoundingClientRect()
-	$('menu').style.left = `${Math.min(x, innerWidth - box.width - 8)}px`
-	$('menu').style.top = `${above ? Math.max(8, y - box.height - 8) : Math.min(y, innerHeight - box.height - 8)}px`
+	return $('menu')
+}
+function place(node, x, y, above = false) {
+	const box = node.getBoundingClientRect()
+	node.style.left = `${Math.max(8, Math.min(x, innerWidth - box.width - 8))}px`
+	node.style.top = `${above ? Math.max(8, y - box.height - 8) : Math.min(y, innerHeight - box.height - 8)}px`
 }
 
 const project = 'https://github.com/5omeOtherGuy/puckbot'
@@ -512,17 +614,37 @@ function accountMenu(event) {
 	event.stopPropagation()
 	if (!$('menu').hidden) return closeMenu()
 	const box = $('account').getBoundingClientRect()
-	showMenu([
+	const menu = showItems([
 		['sub', 'Amp account · usage in Amp settings'],
 		'-',
 		['Get the iOS App', 'M8 3h8v18H8zM11 18h2', null],
 		['Changelog', 'M6 4h12v16H6zM9 8h6M9 12h6M9 16h4', () => window.open(changelog, '_blank', 'noopener,noreferrer')],
-		['Keyboard shortcuts', 'M3 7h18v10H3zM7 11h1M11 11h1M15 11h1M8 14h8', openShortcuts],
-		'-',
+		['Support', 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', () => {}],
 		['Settings', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4', () => openSettings('General')],
+		'-',
 		['Add account', 'M12 5v14M5 12h14', null],
-		['Sign out', 'M15 12H4M8 8l-4 4 4 4M14 4h6v16h-6', null, 'danger'],
-	], box.left, box.top, true)
+		['Sign out', 'M15 12H4M8 8l-4 4 4 4M14 4h6v16h-6', null],
+	])
+	// Support opens a second menu beside the first, on hover or click.
+	const support = [...menu.querySelectorAll('button')].find(b => b.textContent === 'Support')
+	support.classList.add('more')
+	support.append(svg('m9 6 6 6-6 6'))
+	const open = e => {
+		e?.stopPropagation()
+		if (menu.querySelector('.submenu')) return
+		const sub = el('div', { className: 'submenu', role: 'menu' }, ...[
+			['Help center', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17h.01', null],
+			['Keyboard shortcuts', ICONS.keys, openShortcuts],
+			['Send feedback', 'M4 6h16v12H4zM4 7l8 6 8-6', null],
+			['About', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01', () => openSettings('General')],
+		].map(([label, icon, run]) => el('button', { role: 'menuitem', disabled: !run, onclick: () => { closeMenu(); run() } }, svg(icon), label)))
+		sub.style.top = `${support.offsetTop - 6}px`
+		menu.append(sub)
+	}
+	support.onclick = open
+	support.onmouseenter = open
+	for (const item of menu.querySelectorAll(':scope > button:not(.more)')) item.onmouseenter = () => menu.querySelector('.submenu')?.remove()
+	place(menu, box.left, box.top, true)
 }
 
 // Settings, with Grok Bot's six tabs. v1 fills General and Bot; the rest say what comes later.
@@ -533,6 +655,7 @@ function save() { localStorage.puckbotSettings = JSON.stringify(settings); apply
 function applySettings() {
 	document.documentElement.style.colorScheme = settings.theme
 	document.body.classList.toggle('mono', settings.accent === 'black')
+	document.body.classList.toggle('compact', !!settings.compact)
 	$('input').spellcheck = settings.spell
 }
 const ZONES = [...new Set(['UTC', ...Intl.supportedValuesOf('timeZone')])]
@@ -710,17 +833,34 @@ function openAdd() {
 }
 function closeAdd() { $('add').hidden = true }
 
+// Ctrl+B narrows the sidebar to a rail of Pucks, as in Grok Bot. The choice belongs to this device.
+function toggleCompact() {
+	settings.compact = !settings.compact
+	save()
+}
+// Reply and Ctrl+L put a quote above the composer; it goes out as a Markdown quote in front of the message.
+function quote(text) {
+	state.reply = text.trim().replace(/\s+/g, ' ').slice(0, 280)
+	renderReply()
+	$('input').focus()
+}
+function renderReply() {
+	$('reply').hidden = !state.reply
+	$('reply').replaceChildren(...(state.reply ? [svg('M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2'), el('span', { textContent: state.reply }),
+		el('button', { className: 'round', type: 'button', ariaLabel: 'Remove quote', onclick: () => { state.reply = ''; renderReply() } }, svg('M6 6l12 12M18 6 6 18'))] : []))
+}
+
 // Ctrl+/ lists Grok Bot's shortcuts in its order and wording. The ones PuckBot doesn't have yet are greyed out.
 function openShortcuts() {
 	closeMenu()
 	const send = settings.ctrlEnter ? ['Send', [['Enter']], 'for new line', [['Ctrl', 'Enter']]] : ['Send', [['Shift', 'Enter']], 'for new line', [['Enter']]]
 	const columns = [
 		[['Essentials', [['Search', [['Ctrl', 'K'], ['Ctrl', 'Shift', 'F']], 'or'], ['New Bot', [['Ctrl', 'N']]], [send[0], send[3], , true, send[1], send[2]],
-			['Go to Bot', [['Ctrl', '1–9']], , false], ['Compact sidebar', [['Ctrl', 'B']], , false], ['Settings', [['Ctrl', ',']]], ['Keyboard shortcuts', [['Ctrl', '/']]]]],
-		 ['Chat', [['Focus chat', [['Ctrl', 'I']]], ['Find in chat', [['Ctrl', 'F']], , false], ['Mark as unread / read', [['Ctrl', 'Alt', 'U']], , false],
-			['Dictate', [['Ctrl', 'D']], , false, null, 'Hold to talk'], ['Add selection to chat', [['Ctrl', 'L']], , false]]]],
-		[['Navigation', [['Previous / next Bot', [['Alt', '↑'], ['Alt', '↓']], '/'], ['Back / forward', [['Ctrl', '['], ['Ctrl', ']']], '/', false],
-			['Switch Bots', [['Ctrl', 'Tab']], , false, null, 'Hold Ctrl']]],
+			['Go to Bot', [['Ctrl', '1–9']]], ['Compact sidebar', [['Ctrl', 'B']]], ['Settings', [['Ctrl', ',']]], ['Keyboard shortcuts', [['Ctrl', '/']]]]],
+		 ['Chat', [['Focus chat', [['Ctrl', 'I']]], ['Find in chat', [['Ctrl', 'F']]], ['Mark as unread / read', [['Ctrl', 'Alt', 'U']]],
+			['Dictate', [['Ctrl', 'D']], , false, null, 'Hold to talk'], ['Add selection to chat', [['Ctrl', 'L']]]]]],
+		[['Navigation', [['Previous / next Bot', [['Alt', '↑'], ['Alt', '↓']], '/'], ['Back / forward', [['Ctrl', '['], ['Ctrl', ']']], '/'],
+			['Switch Bots', [['Ctrl', '`']]]]],
 		 ['Panels', [['Details', [['Ctrl', 'Alt', 'B']]], ['Skills', [['Ctrl', 'Shift', 'W']], , false], ['Connect apps', [['Ctrl', 'Shift', 'M']], , false]]],
 		 ['Pages', [['Comment on the page', [['Ctrl', 'Shift', 'C']], , false]]],
 		 ['Window', [['Zoom', [['Ctrl', '+'], ['Ctrl', '−'], ['Ctrl', '0']], '/'], ['Full screen', [['F11']]]]]],
@@ -736,36 +876,59 @@ function openShortcuts() {
 }
 function closeShortcuts() { $('keys').hidden = true }
 
+// Ctrl+K: Bots first (unread ones on top), then Actions and Settings, each with an icon and a grey second line, as in Grok Bot.
+const ICONS = {
+	gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v2M12 19v2M3 12h2M19 12h2',
+	bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',
+	keys: 'M3 7h18v10H3zM7 11h1M11 11h1M15 11h1M8 14h8',
+	panel: 'M4 4h16v16H4zM15 4v16',
+	rail: 'M4 4h16v16H4zM9 4v16',
+	sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2',
+}
 function paletteItems() {
 	const q = state.query.toLowerCase()
-	const actions = [
-		{ label: 'Add a bot', run: openAdd },
-		{ label: 'Open details', run: toggleDetails },
-		{ label: 'Settings', run: () => openSettings('General') },
-		{ label: 'Settings: Bot', run: () => openSettings('Bot') },
-		{ label: 'Keyboard shortcuts', run: openShortcuts },
-		{ label: 'Theme: Light', run: () => { settings.theme = 'light'; save() } },
-		{ label: 'Theme: Dark', run: () => { settings.theme = 'dark'; save() } },
-		{ label: 'Theme: Follow system', run: () => { settings.theme = ''; save() } },
+	const current = bot(state.open)
+	const shown = order()
+	const list = [...shown, ...bots.filter(b => !shown.includes(b))].sort((a, b) => Number(unread(b) && b !== current) - Number(unread(a) && a !== current))
+	const items = [
+		...list.map(b => ({ group: 'Bots', label: b.name, bot: b, dot: unread(b) && b !== current, run: () => select(b.id) })),
+		{ group: 'Actions', label: 'Add a bot', sub: 'Bots', icon: 'M12 5v14M5 12h14', run: openAdd },
+		{ group: 'Actions', label: unread(current) ? 'Mark as read' : 'Mark as unread', sub: 'Current Bot', icon: ICONS.bell, run: () => toggleUnread(current) },
+		{ group: 'Actions', label: state.details ? 'Close details' : 'Open details', sub: 'Current Bot', icon: ICONS.panel, run: toggleDetails },
+		{ group: 'Actions', label: 'Keyboard shortcuts', sub: 'Help', icon: ICONS.keys, run: openShortcuts },
+		{ group: 'Actions', label: 'Compact sidebar', sub: 'View', icon: ICONS.rail, run: toggleCompact },
+		...TABS.map(([name, icon]) => ({ group: 'Settings', label: name, sub: 'Settings', icon, run: () => openSettings(name) })),
+		...[['', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([theme, name]) => ({ group: 'Settings', label: `Theme: ${name}`, sub: 'Appearance', icon: ICONS.sun, run: () => { settings.theme = theme; save() } })),
 	]
-	return [...bots.map(b => ({ label: b.name, bot: b, run: () => select(b.id) })), ...actions].filter(i => i.label.toLowerCase().includes(q))
+	return items.filter(i => `${i.label} ${i.sub ?? ''}`.toLowerCase().includes(q))
 }
 function renderPalette() {
 	const items = paletteItems()
 	state.pick = Math.min(state.pick, Math.max(items.length - 1, 0))
-	$('results').replaceChildren(...items.map((item, i) => {
-		const button = el('button', { onclick: () => { closePalette(); item.run() } }, item.bot ? puck(item.bot) : null, item.label)
+	const nodes = []
+	items.forEach((item, i) => {
+		if (item.group !== items[i - 1]?.group) nodes.push(el('li', { className: 'group', textContent: item.group }))
+		const button = el('button', { onclick: () => { closePalette(); item.run(); render() } },
+			item.bot ? puck(item.bot) : svg(item.icon),
+			el('span', {}, item.label, item.sub ? el('small', { textContent: item.sub }) : null),
+			item.dot ? el('i', { className: 'dot', ariaLabel: 'Unread' }) : null)
 		button.setAttribute('aria-selected', String(i === state.pick))
-		return el('li', {}, button)
-	}))
+		nodes.push(el('li', {}, button))
+	})
+	if (!items.length) nodes.push(el('li', { className: 'group', textContent: 'No matches' }))
+	$('results').replaceChildren(...nodes)
+	$('results').querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
 }
 function openPalette() { state.query = ''; state.pick = 0; $('query').value = ''; $('palette').hidden = false; renderPalette(); $('query').focus() }
 function closePalette() { $('palette').hidden = true }
 
 $('composer').onsubmit = e => {
 	e.preventDefault()
-	const text = $('input').value.trim()
-	if (!text) return
+	const typed = $('input').value.trim()
+	if (!typed) return
+	const text = state.reply ? `${state.reply.split('\n').map(line => `> ${line}`).join('\n')}\n\n${typed}` : typed
+	state.reply = ''
+	renderReply()
 	$('input').value = ''
 	grow()
 	$('composer').classList.remove('typing')
@@ -825,10 +988,19 @@ document.addEventListener('keydown', e => {
 	else if (ctrl && e.altKey && e.key.toLowerCase() === 'b') toggleDetails()
 	else if (ctrl && !e.altKey && e.key.toLowerCase() === 'i') $('input').focus()
 	else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-		const ids = bots.map(b => b.id)
+		const ids = order().map(b => b.id)
 		const i = ids.indexOf(state.open) + (e.key === 'ArrowDown' ? 1 : -1)
 		select(ids[(i + ids.length) % ids.length])
-	} else return
+	}
+	else if (ctrl && !e.altKey && /^[1-9]$/.test(e.key)) { const b = order()[Number(e.key) - 1]; if (b) select(b.id) }
+	// Ctrl+Tab switches to the bot before. Browsers keep Ctrl+Tab for their own tabs, so Ctrl+` does the same here.
+	else if (ctrl && (e.key === 'Tab' || e.key === '`')) { const last = state.back.findLast(id => bot(id) && id !== state.open); if (last) select(last) }
+	else if (ctrl && e.key === '[') { const id = state.back.pop(); if (id) { state.forward.push(state.open); select(id, 'back') } }
+	else if (ctrl && e.key === ']') { const id = state.forward.pop(); if (id) { state.back.push(state.open); select(id, 'forward') } }
+	else if (ctrl && e.altKey && e.key.toLowerCase() === 'u') { toggleUnread(bot(state.open)); renderSidebar() }
+	else if (ctrl && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') toggleCompact()
+	else if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'l' && String(getSelection()).trim()) quote(String(getSelection()))
+	else return
 	e.preventDefault()
 })
 

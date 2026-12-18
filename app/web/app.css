@@ -47,7 +47,24 @@ aside { background: var(--side); display: flex; flex-direction: column; padding:
 .row b { display: block; font-size: 14px; font-weight: 500; line-height: 18px; }
 .row span { display: block; font-size: 13px; line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--unread); }
-.hidden-head { margin-top: 12px; padding: 8px 12px; display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; }
+.hidden-head { width: 100%; margin-top: 12px; padding: 8px 12px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 13px; text-align: left; }
+.hidden-head:hover { background: var(--hover); }
+.hidden-head span:first-child { display: flex; align-items: center; gap: 4px; }
+.hidden-head svg { width: 14px; height: 14px; }
+
+/* Compact sidebar (Ctrl+B): a rail of Pucks. On the phone the sidebar is its own page, so this applies only on wider screens. */
+@media (min-width: 701px) {
+	body.compact { grid-template-columns: 72px 1fr auto; }
+	body.compact aside { padding: 12px 8px; }
+	body { transition: grid-template-columns 200ms ease-out; }
+	body.compact .tools { display: none; }
+	body.compact .home { margin: 16px auto 12px; padding: 6px; font-size: 0; gap: 0; }
+	body.compact .home img { width: 40px; height: 40px; }
+	body.compact .row { grid-template-columns: 40px; padding: 0; justify-content: center; position: relative; }
+	body.compact .row div, body.compact .hidden-head, body.compact .account span:last-child { display: none; }
+	body.compact .row .dot { position: absolute; top: 8px; right: 6px; }
+	body.compact aside footer { flex-direction: column; }
+}
 aside footer { display: flex; align-items: center; gap: 10px; padding: 8px 4px; }
 .initials { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; color: var(--muted); background: var(--selected); }
 .account { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px; margin: -4px; border-radius: 999px; font-size: 14px; font-weight: 500; text-align: left; }
@@ -162,13 +179,20 @@ main header > * { pointer-events: auto; }
 #menu button.danger { color: var(--danger); }
 #menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
 #menu svg { width: 16px; height: 16px; }
-#palette { position: fixed; inset: 0; z-index: 9; background: var(--scrim); display: grid; justify-items: center; align-items: start; padding-top: 15vh; }
-#palette .box { width: min(560px, calc(100% - 32px)); border-radius: 12px; background: var(--card); overflow: hidden; }
-#query { width: 100%; height: 52px; padding: 0 16px; border: 0; outline: 0; background: none; border-bottom: 1px solid var(--line); }
-#results { max-height: 50vh; overflow-y: auto; padding: 6px; }
-#results button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; text-align: left; }
+#menu .more svg:last-child { margin-left: auto; color: var(--muted); }
+#menu .submenu { position: absolute; left: calc(100% + 6px); min-width: 180px; padding: 6px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 4px 16px rgb(0 0 0 / 0.35); }
+#palette { position: fixed; inset: 0; z-index: 9; background: var(--scrim); display: grid; justify-items: center; align-items: start; padding-top: 12vh; }
+#palette .box { width: min(520px, calc(100% - 32px)); border-radius: 16px; background: var(--card); overflow: hidden; }
+#palette .search { display: flex; align-items: center; gap: 10px; padding: 0 16px; color: var(--muted); }
+#query { flex: 1; height: 52px; border: 0; outline: 0; background: none; color: var(--ink); }
+#results { max-height: min(60vh, 560px); overflow-y: auto; padding: 0 6px 6px; }
+#results .group { padding: 10px 10px 6px; font-size: 13px; color: var(--muted); }
+#results button { width: 100%; min-height: 46px; display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 10px; text-align: left; }
+#results button > span { flex: 1; line-height: 18px; }
+#results small { display: block; color: var(--muted); font-size: 13px; }
 #results button[aria-selected=true] { background: var(--highlight); }
-#results img { width: 24px; height: 24px; }
+#results img { width: 30px; height: 30px; }
+#results svg { width: 18px; height: 18px; margin: 0 6px; color: var(--muted); }
 #menu .sub { display: block; padding: 4px 10px; font-size: 12px; color: var(--muted); }
 #menu kbd { margin-left: auto; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line); font: 12px/18px inherit; color: var(--muted); }
 /* Key chips, as in Grok Bot's settings and shortcuts list: 11 px text on a filled chip. */
@@ -253,6 +277,34 @@ img.puck.mini { width: 18px; height: 18px; }
 .entry time { color: var(--faint); font-weight: 400; }
 [hidden] { display: none !important; }
 
+/* Message actions: react, reply and more, small icons 12 px beside the bubble on hover; on the phone, after a tap. */
+#messages > .bubble { position: relative; }
+.acts { position: absolute; top: 50%; left: 100%; transform: translateY(-50%); display: none; gap: 4px; padding-left: 12px; }
+.me > .acts { left: auto; right: 100%; padding: 0 12px 0 0; flex-direction: row-reverse; }
+.bubble:hover > .acts, .bubble.touched > .acts, .acts:focus-within { display: flex; }
+.acts button { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); }
+.acts button:hover { color: var(--ink); }
+.acts svg { width: 17px; height: 17px; }
+/* A reaction is a round badge on the bubble's top corner that faces the conversation. */
+.bubble.reacted { margin-top: 14px; }
+.reaction { position: absolute; top: -18px; right: -10px; width: 32px; height: 32px; border-radius: 50%; background: var(--card); border: 1px solid var(--line); font-size: 16px; line-height: 30px; text-align: center; }
+.me > .reaction { right: auto; left: -12px; }
+.me blockquote { margin: 2px 0 6px; padding-left: 8px; border-left: 2px solid rgb(255 255 255 / 0.6); opacity: 0.85; font-size: 14px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.line .routine { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
+.line .routine svg { width: 14px; height: 14px; }
+/* The react picker: a pill of five emoji under the icons. */
+#menu:has(.emoji) { padding: 6px 8px; border-radius: 999px; min-width: 0; }
+#menu .emoji { display: flex; gap: 4px; }
+#menu .emoji button { width: 36px; height: 36px; justify-content: center; padding: 0; border-radius: 50%; font-size: 22px; }
+#menu .emoji button[aria-pressed=true] { background: var(--selected); }
+
+/* A quote waiting above the composer, from Reply or Ctrl+L. */
+#reply { flex-basis: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 4px 2px 12px; color: var(--muted); font-size: 13px; }
+#reply span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#reply svg { width: 16px; height: 16px; flex: none; }
+#reply .round { width: 26px; height: 26px; background: none; }
+#composer:has(#reply:not([hidden])) { flex-wrap: wrap; }
+
 /* Phone: one view at a time, like the Grok Bot phone app. */
 @media (max-width: 700px) {
 	body { grid-template-columns: 1fr; }
@@ -270,6 +322,9 @@ img.puck.mini { width: 18px; height: 18px; }
 	.dialog .page { padding: 20px 16px 32px; }
 	.dialog .bar { display: none; }
 	#keys .box { grid-template-columns: 1fr; }
+	.acts { top: 100%; left: 0; padding: 4px 0 0; z-index: 1; }
+	.me > .acts { left: auto; right: 0; padding: 4px 0 0; }
+	.bubble.touched { margin-bottom: 38px; }
 }
 
 /* Add a bot, and the first-run screen before any bot exists. */

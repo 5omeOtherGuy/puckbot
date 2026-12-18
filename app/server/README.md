@@ -50,6 +50,7 @@ This replaces the Host check with a check of the `Tailscale-User-Login` header. 
 | `POST /api/<bot>/messages` | Queues `{ id, text }` for the bot |
 | `GET /api/<bot>/details` | Profile, memory count, linked bots, tasks and library from the bot's backup |
 | `POST /api/<bot>/puck` | Saves the bot's avatar |
+| `POST /api/<bot>/prefs` | Saves `{ hidden }` or `{ react: { key, emoji } }` in `$PUCKBOT_STATE/prefs.json`. The bots never see these |
 | `POST /api/<bot>/profile` | Queues a bot turn that sets `{ name, title, zone }` with `bot_profile` |
 
 The details pane reads the bot's private backup project (`bot_backup`), not its live tools. The server keeps a shallow clone of each backup in `$PUCKBOT_STATE/backups/` and fetches it about once a minute.

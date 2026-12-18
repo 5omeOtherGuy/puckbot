@@ -29,6 +29,7 @@
 		<div id="scroll"><ol id="messages"></ol></div>
 		<section id="convo" aria-label="Conversation between bots" hidden></section>
 		<form id="composer" autocomplete="off">
+			<div id="reply" hidden></div>
 			<button type="button" class="round" aria-label="Attach" disabled><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12" /></svg></button>
 			<textarea id="input" rows="1" aria-label="Message"></textarea>
 			<button type="button" class="round" aria-label="Dictate" disabled><svg viewBox="0 0 24 24"><rect x="9.5" y="4" width="5" height="10" rx="2.5" /><path d="M7 11.5a5 5 0 0 0 10 0M12 16.5V20" /></svg></button>
@@ -40,7 +41,7 @@
 	<div id="modal" hidden><div class="dialog" role="dialog" aria-modal="true" aria-label="Settings"></div></div>
 	<div id="keys" hidden><div class="box" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts"></div></div>
 	<div id="add" hidden><form class="box" autocomplete="off"></form></div>
-	<div id="palette" hidden><div class="box"><input id="query" placeholder="Jump to a bot or action" aria-label="Jump to" /><ul id="results"></ul></div></div>
+	<div id="palette" hidden><div class="box"><label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg><input id="query" placeholder="Search Bots, settings…" aria-label="Search" /></label><ul id="results"></ul></div></div>
 	<script src="data.js"></script>
 	<script src="app.js"></script>
 </body>
