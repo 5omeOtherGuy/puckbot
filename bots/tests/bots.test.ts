@@ -1234,6 +1234,30 @@ test('display settings survive a restore without changing the persona', async ()
 	expect(await next.wake(alpha)).not.toContain('Display only')
 })
 
+test('the backup lists live routines and drops deleted ones, and restore ignores them', async () => {
+	const { remote } = projectFixture()
+	const h = await host()
+	await h.call(alpha, 'bot_profile', profile)
+	await h.call(alpha, 'bot_backup', connect)
+	expect(JSON.parse(remote('show', 'HEAD:bot.json')).routines).toBeUndefined()
+	await h.call(alpha, 'bot_routine', june)
+	await h.call(alpha, 'bot_routine', { ...june, name: 'Later One', schedule: '0 7 * * 1' })
+	const listed = () => JSON.parse(remote('show', 'HEAD:bot.json')).routines
+	expect(listed()).toEqual([
+		{ id: 'june-test', name: 'June Test', state: 'paused', cron: '0 9 1 6 *', zone: 'Europe/Berlin', trigger: null },
+		{ id: 'later-one', name: 'Later One', state: 'paused', cron: '0 7 * * 1', zone: 'Europe/Berlin', trigger: null },
+	])
+	await h.call(alpha, 'bot_routine', { action: 'resume', id: 'later-one', version: 1 })
+	expect(listed()[1].state).toBe('enabled')
+	await h.call(alpha, 'bot_routine', { action: 'delete', id: 'june-test', version: 1, reason: 'user_asked' })
+	expect(listed().map((r: { id: string }) => r.id)).toEqual(['later-one'])
+	const next = await host()
+	expect(await next.call(alpha, 'bot_backup', recover)).toContain('pending')
+	expect(await next.call(alpha, 'bot_routine', { action: 'list' })).toBe('[]')
+	await next.call(alpha, 'bot_backup', { action: 'sync' })
+	expect(listed()).toBeUndefined()
+})
+
 test('shared facts require mutual links, remain separate from private notes and disappear on revocation', async () => {
 	const { remote } = projectFixture()
 	const h = await host()
