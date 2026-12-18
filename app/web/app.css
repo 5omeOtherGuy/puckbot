@@ -338,6 +338,90 @@ body.managing main header { visibility: hidden; }
 #reply .round { width: 26px; height: 26px; background: none; }
 #composer:has(#reply:not([hidden])) { flex-wrap: wrap; }
 
+/* Connect apps (Ctrl+Shift+M): Grok Bot's 900×700 plugin catalog, measured from a Grok Bot capture. */
+#apps { position: fixed; inset: 0; z-index: 9; background: var(--scrim); display: grid; place-items: center; }
+#apps .box { position: relative; width: min(900px, calc(100% - 32px)); height: min(700px, calc(100% - 32px)); display: flex; flex-direction: column; border-radius: 12px; background: var(--main); overflow: hidden; }
+#apps .close { position: absolute; top: 12px; right: 12px; z-index: 2; background: none; }
+#apps .scroll { flex: 1; overflow-y: auto; padding: 48px 32px 32px; }
+#apps .box:not([data-page=top]) .scroll { padding-top: 8px; }
+#apps .top { flex: none; height: 56px; display: flex; align-items: center; padding: 0 12px 0 16px; }
+#apps .top .round { background: none; }
+#apps .top .close { position: static; margin-left: auto; }
+#apps .crumb { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 6px; color: var(--muted); }
+#apps .crumb svg { width: 18px; height: 18px; }
+#apps .bar { position: absolute; top: 0; left: 64px; right: 64px; height: 56px; display: grid; place-items: center; font-weight: 500; visibility: hidden; }
+#apps .bar.shown { visibility: visible; }
+#apps h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 500; }
+#apps .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; }
+#apps .connected { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+#apps .connected svg { width: 16px; height: 16px; }
+#apps .stack { display: flex; }
+#apps .stack .tile + .tile { margin-left: -6px; }
+/* The search row stays at the top of the dialog while the list scrolls under it. */
+#apps .searchrow { position: sticky; top: -48px; z-index: 1; display: flex; gap: 10px; margin: 0 -32px; padding: 8px 32px; background: var(--main); }
+#apps .search { flex: 1; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid var(--line); }
+#apps .search svg { width: 16px; height: 16px; color: var(--muted); }
+#apps .search input { flex: 1; border: 0; outline: 0; background: none; }
+#apps .search input::placeholder { color: var(--muted); }
+#apps .search .clear { color: var(--muted); font-size: 14px; }
+#apps a.pill-button.ext { display: flex; align-items: center; gap: 6px; height: 32px; white-space: nowrap; }
+#apps .ext svg { width: 14px; height: 14px; }
+#apps .results { position: absolute; top: 44px; left: 32px; right: 32px; max-height: 360px; overflow-y: auto; padding: 6px; border-radius: 12px; background: var(--card); box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); border: 1px solid var(--line); }
+#apps .results h6 { margin: 4px 8px 6px; font-size: 13px; font-weight: 400; color: var(--muted); }
+#apps .results .later { margin: 8px; }
+#apps .result { width: 100%; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 8px; border-radius: 8px; text-align: left; }
+#apps .result:hover { background: var(--hover); }
+#apps .result span:not(.tile) { flex: 1; }
+#apps .result > svg { width: 16px; height: 16px; color: var(--muted); }
+#apps .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 8px; }
+#apps .chips button { height: 30px; padding: 0 13px; border-radius: 15px; background: light-dark(#f0f0f0, #1f1f1f); }
+#apps .chips button[aria-pressed=true] { background: light-dark(#1c1c1c, #f5f5f5); color: light-dark(#fff, #121212); }
+#apps h5 { margin: 28px 0 10px; font-size: 15px; line-height: 22px; font-weight: 500; }
+#apps .grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; margin: 0 -12px; }
+#apps .app { display: flex; align-items: center; gap: 14px; min-height: 66px; padding: 0 12px; border-radius: 12px; cursor: pointer; }
+#apps .app:hover { background: light-dark(#f2f2f2, #1b1b1b); }
+#apps .text { flex: 1; display: grid; }
+#apps .text small { color: var(--muted); font-size: 14px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#apps .app b { font-weight: 400; }
+#apps .tile { flex: none; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: light-dark(#fff, #262626); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+#apps .tile img { width: 32px; height: 32px; }
+#apps .tile.letter { font-size: 17px; font-weight: 500; color: var(--muted); }
+#apps .tile.big { width: 56px; height: 56px; border-radius: 14px; }
+#apps .tile.big img { width: 46px; height: 46px; }
+#apps .tile.big.letter { font-size: 24px; }
+#apps .tile.small { width: 24px; height: 24px; border-radius: 6px; }
+#apps .tile.small img { width: 20px; height: 20px; }
+#apps .tile.small.letter, #apps .tile.mini.letter { font-size: 11px; }
+#apps .tile.mini { width: 22px; height: 22px; border-radius: 6px; box-shadow: 0 0 0 1.5px var(--main); background: light-dark(#ececec, #2a2a2a); }
+#apps .tile.mini img { width: 17px; height: 17px; }
+#apps .ok { flex: none; display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 6px; background: light-dark(#f2f2f2, #1f1f1f); color: var(--muted); font-size: 13px; }
+#apps .ok svg { width: 13px; height: 13px; }
+#apps .ok.added { background: none; }
+#apps .ok.added svg { color: #2f9e5b; }
+#apps a.pill-button { display: grid; place-items: center; color: inherit; text-decoration: none; }
+#apps .custom { display: flex; justify-content: center; margin: 32px 0 8px; }
+#apps .later { margin: 16px 0 0; }
+/* An app's page: big icon and name, then grouped cards with 13 px grey headings. */
+#apps .hero { display: flex; align-items: center; gap: 16px; padding: 0 15px; }
+#apps .hero h2 { flex: 1; font-size: 20px; }
+#apps .about { margin: 16px 15px 0; }
+#apps .box:not([data-page=top]) h5 { margin: 26px 15px 10px; font-size: 13px; line-height: 18px; font-weight: 400; color: light-dark(#646464, #a7a7a7); }
+#apps .box[data-page=manage] h5 { margin: 26px 0 6px; }
+#apps .box[data-page=manage] h2 { margin-top: 8px; }
+#apps h5 .count { margin-left: 6px; }
+#apps .line-item { display: flex; align-items: center; gap: 14px; min-height: 54px; padding: 8px 20px; }
+#apps .line-item > svg { flex: none; width: 20px; height: 20px; color: var(--muted); }
+#apps .line-item .value, #apps .status { color: var(--muted); }
+#apps .status.good { padding: 2px 10px; border-radius: 6px; background: rgb(47 158 91 / 0.15); color: #34c26f; }
+#apps .more { display: flex; justify-content: flex-end; padding: 8px 20px 12px; }
+#apps .more button { color: var(--muted); font-size: 14px; }
+#apps .perm .expand { flex: 1; display: flex; align-items: center; gap: 8px; text-align: left; }
+#apps .perm .expand svg { width: 16px; height: 16px; color: var(--muted); }
+#apps .perm b { font-weight: 500; }
+#apps .perm .count { color: var(--muted); }
+#apps .perm select { height: 30px; border: 0; background: none; color: var(--muted); }
+#apps .note { margin: 10px 15px 0; font-size: 13px; color: var(--muted); }
+
 /* Phone: one view at a time, like the Grok Bot phone app. */
 @media (max-width: 700px) {
 	body { grid-template-columns: 1fr; }
@@ -355,6 +439,13 @@ body.managing main header { visibility: hidden; }
 	.dialog .page { padding: 20px 16px 32px; }
 	.dialog .bar { display: none; }
 	#keys .box { grid-template-columns: 1fr; }
+	#apps .box { width: 100%; height: 100%; border-radius: 0; }
+	#apps .scroll { padding: 56px 16px 24px; }
+	#apps .searchrow { top: -56px; margin: 0 -16px; padding: 8px 16px; }
+	#apps .results { left: 16px; right: 16px; }
+	#apps .grid { grid-template-columns: 1fr; margin: 0 -8px; }
+	#apps .app { padding: 0 8px; }
+	#apps a.pill-button.ext { display: none; }
 	.acts { top: 100%; left: 0; padding: 4px 0 0; z-index: 1; }
 	.me > .acts { left: auto; right: 0; padding: 4px 0 0; }
 	.bubble.touched { margin-bottom: 38px; }
