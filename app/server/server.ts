@@ -529,10 +529,10 @@ Bun.serve({
 		if (action === 'profile' && req.method === 'POST') {
 			const body = (await req.json().catch(() => ({}))) as Record<string, unknown>
 			const edit: Record<string, string> = {}
-			for (const field of ['name', 'title', 'zone'] as const) {
+			for (const field of ['name', 'title', 'zone', 'publicDescription'] as const) {
 				const value = body[field]
 				if (value === undefined) continue
-				if (typeof value !== 'string' || value.length > 80 || /[\n\r\0]/.test(value) || (field === 'name' && !value.trim())) {
+				if (typeof value !== 'string' || value.length > (field === 'publicDescription' ? 140 : 80) || /[\n\r\0]/.test(value) || (field === 'name' && !value.trim())) {
 					return new Response(`bad ${field}`, { status: 400 })
 				}
 				// An empty zone clears it; anything else must be an IANA zone, as bot_profile requires.

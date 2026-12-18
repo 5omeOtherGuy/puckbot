@@ -48,11 +48,13 @@ This replaces the Host check with a check of the `Tailscale-User-Login` header. 
 | `GET /api/<bot>/conversation?with=<thread>` | Everything this bot and another thread said to each other |
 | `GET /api/<bot>/events?since=<seq>` | Events: `queued`, `thinking`, `tool`, `block`, `done`, `error`, `history` and `details` |
 | `POST /api/<bot>/messages` | Queues `{ id, text }` for the bot |
-| `GET /api/<bot>/details` | Profile, memory count, linked bots, tasks and library from the bot's backup |
+| `GET /api/<bot>/details` | Profile (with its description and account names), memory count, linked bots, tasks and library from the bot's backup |
 | `POST /api/<bot>/puck` | Saves the bot's avatar |
 | `POST /api/<bot>/prefs` | Saves `{ hidden }` or `{ react: { key, emoji } }` in `$PUCKBOT_STATE/prefs.json`. The bots never see these |
-| `POST /api/<bot>/profile` | Queues a bot turn that sets `{ name, title, zone }` with `bot_profile` |
+| `POST /api/<bot>/profile` | Queues a bot turn that sets `{ name, title, zone, publicDescription }` with `bot_profile` |
 
 The details pane reads the bot's private backup project (`bot_backup`), not its live tools. The server keeps a shallow clone of each backup in `$PUCKBOT_STATE/backups/` and fetches it about once a minute.
+
+The name, role label, time zone (Settings › Bot) and one-line description (Manage) are the only fields PuckBot edits. Saving one sends the bot one turn that calls `bot_profile`, and the chat shows that turn as one grey line. Everything else changes by asking the bot in chat.
 
 The `PUCKBOT_DESK_*` variables and `POST /api/<bot>/cards` connect the coordinator's owner desk, which is not part of the pre-alpha release.

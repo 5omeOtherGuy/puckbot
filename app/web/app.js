@@ -327,6 +327,7 @@ async function loadDetails(id) {
 	const response = await fetch(`/api/${id}/details`).catch(() => null)
 	info[id] = { ...info[id], ...(response?.ok ? await response.json() : { error: 'The PuckBot server is not reachable.' }), loaded: true }
 	if (state.details && state.open === id) renderDetails()
+	if (state.manage && state.open === id) renderManage()
 	if (!$('modal').hidden && tab === 'Bot' && state.open === id) renderSettings()
 }
 // The edit form is kept across redraws, so text typed into it survives live updates.
@@ -414,8 +415,98 @@ function renderDetails() {
 		: `From the backup ${b.name} saved ${when(d.saved)}. Routines and the bot's computer show here once PuckBot can read them.`
 	const focused = document.activeElement
 	pane.replaceChildren(
+		el('button', { className: 'round manage-open', ariaLabel: 'Manage', title: 'Manage', onclick: () => openManage() }, svg(ICONS.gear)),
 		el('button', { className: 'round close', ariaLabel: 'Close details', onclick: toggleDetails }, svg('M6 6l12 12M18 6 6 18')),
 		head, ...sections, el('p', { className: 'later', textContent: note }))
+	if (focused?.isConnected && focused !== document.activeElement) focused.focus({ preventScroll: true })
+}
+
+// Manage: Grok Bot's full-width page for one bot, in place of the chat. The banner takes the bot's color.
+// General shows the accounts the bot was told it uses; Knowledge shows its saved skills and pages.
+function openManage(manageTab = 'General') {
+	state.manage = true
+	state.manageTab = manageTab
+	state.details = false
+	if (!info[state.open]) loadDetails(state.open)
+	render()
+}
+function closeManage() { state.manage = false; render(); $('input').focus() }
+// The description is edited in place, as in Grok Bot: click it, type, Enter saves and Escape cancels.
+function describe(b, input) {
+	const d = info[b.id]?.details
+	const value = input.value.trim()
+	state.describing = false
+	if (!d || value === d.description) return renderManage()
+	fetch(`/api/${b.id}/profile`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-puckbot': '1' }, body: JSON.stringify({ publicDescription: value }) })
+		.then(async response => {
+			if (response.ok) info[b.id] = { ...info[b.id], saving: (await response.json()).id, manageError: '' }
+			else info[b.id] = { ...info[b.id], manageError: "Couldn't send the change. Keep it under 140 characters." }
+			renderManage()
+		})
+		.catch(() => { info[b.id] = { ...info[b.id], manageError: "Couldn't reach the PuckBot server." }; renderManage() })
+}
+function renderManage() {
+	const page = $('manage')
+	page.hidden = !state.manage
+	document.body.classList.toggle('managing', !!state.manage)
+	if (!state.manage) return
+	const b = bot(state.open)
+	if (!b) return
+	const data = info[b.id]
+	const d = data?.details
+	const tab = state.manageTab ?? 'General'
+	const tabButton = name => el('button', { textContent: name, role: 'tab', ariaSelected: String(tab === name), onclick: () => { state.manageTab = name; renderManage() } })
+	const row = (icon, title, sub, ...rest) => el('div', { className: 'item' }, icon, el('div', {}, title, sub ? el('small', { textContent: sub }) : null), ...rest)
+	let description
+	if (state.describing) {
+		description = el('input', { className: 'describe', value: d?.description ?? '', maxLength: 140, ariaLabel: 'One-line description', placeholder: 'Add a one-line description',
+			onkeydown: e => { if (e.key === 'Enter') describe(b, e.target); else if (e.key === 'Escape') { e.stopPropagation(); state.describing = false; renderManage() } },
+			onblur: e => { if (state.describing) describe(b, e.target) } })
+	} else {
+		description = el('button', { className: `describe${d?.description ? '' : ' empty'}`, disabled: !d || !!data?.saving,
+			textContent: data?.saving ? `${b.name} is saving the change` : d?.description || 'Add a one-line description',
+			onclick: () => { state.describing = true; renderManage(); page.querySelector('input.describe')?.focus() } })
+	}
+	const sections = []
+	const plug = 'M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0zM12 16v5'
+	const book = 'M4 5a2 2 0 0 1 2-2h5v17H6a2 2 0 0 0-2 2zM20 5a2 2 0 0 0-2-2h-5v17h5a2 2 0 0 1 2 2z'
+	const add = () => el('button', { className: 'pill-button add-menu', disabled: true }, 'Add', svg('m6 9 6 6 6-6'))
+	if (!d) {
+		sections.push(el('p', { className: 'later', textContent: !data?.loaded ? 'Loading from the backup' : data.error || `${b.name} has no backup PuckBot can read.` }))
+	} else if (tab === 'General') {
+		// The accounts the bot was told it uses, then Grok Bot's note that your own connectors count too.
+		const accounts = d.accounts.split(/[,;\n]+/).map(a => a.trim()).filter(Boolean)
+		sections.push(el('h4', {}, "Bot's connectors", el('button', { className: 'aside', disabled: true, textContent: 'Connect apps' })),
+			el('div', { className: 'group' },
+				...accounts.map(a => row(el('span', { className: 'chip' }, svg(plug)), a, 'Account the bot uses')),
+				row(el('span', { className: 'chip' }, svg(plug)), 'Your own connectors are also used by this Bot')))
+	} else {
+		const skills = d.library.filter(e => e.kind === 'skill')
+		const pages = d.library.filter(e => e.kind === 'page')
+		sections.push(el('h4', {}, 'Skills', skills.length ? add() : null),
+			el('div', { className: 'group' }, ...(skills.length
+				? skills.map(e => row(el('span', { className: 'chip' }, svg(book)), e.name, e.description))
+				: [row(el('span', { className: 'chip' }, svg(book)), 'No saved skills yet', 'Skills teach this Bot how to handle repeated tasks', add())])))
+		if (pages.length) sections.push(el('h4', { textContent: 'Pages' }),
+			el('div', { className: 'group' }, ...pages.map(e => row(el('span', { className: 'chip' }, svg('M6 3h9l4 4v14H6zM14 3v5h5')), e.name, e.description))))
+		sections.push(el('p', { className: 'note', textContent: `${b.name} can also use the skills in its Amp project and plugins. Ask in chat to save a new one.` }))
+	}
+	const focused = document.activeElement
+	page.style.setProperty('--banner', ACCENTS[puckFor(b)])
+	page.replaceChildren(
+		el('div', { className: 'top' },
+			el('button', { className: 'share', disabled: true, textContent: 'Share' }),
+			el('button', { className: 'round shut', ariaLabel: 'Close', title: 'Close', onclick: closeManage }, svg('M6 6l12 12M18 6 6 18'))),
+		el('div', { className: 'banner' }),
+		el('div', { className: 'body' },
+			puck(b, 'big'),
+			el('h1', { textContent: b.name }),
+			description,
+			el('p', { className: 'private' }, svg('M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'), 'Private to you'),
+			data?.manageError ? el('p', { className: 'error', role: 'alert', textContent: data.manageError }) : null,
+			el('div', { className: 'tabs', role: 'tablist' }, tabButton('General'), tabButton('Knowledge')),
+			...sections,
+			d ? el('p', { className: 'later', textContent: `From the backup ${b.name} saved ${new Date(d.saved).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.` }) : null))
 	if (focused?.isConnected && focused !== document.activeElement) focused.focus({ preventScroll: true })
 }
 
@@ -426,7 +517,7 @@ function svg(d) {
 	return node
 }
 
-function render() { renderSidebar(); renderChat(); renderDetails() }
+function render() { renderSidebar(); renderChat(); renderDetails(); renderManage() }
 
 // The bots in sidebar order: home first, then the visible rows. Ctrl+1–9 and Alt+↑/↓ follow it.
 const order = () => { const home = bot(HOME) ?? bots[0]; return [home, ...bots.filter(b => b !== home && !b.hidden)].filter(Boolean) }
@@ -436,6 +527,7 @@ function select(id, how = 'go') {
 	state.open = id
 	history.replaceState(null, '', id === HOME ? '/' : `/?bot=${encodeURIComponent(id)}`)
 	$('convo').hidden = true
+	state.manage = false
 	if (chats[id]) chats[id].jump = true
 	document.body.classList.add('open')
 	connect(id)
@@ -895,6 +987,7 @@ function paletteItems() {
 		{ group: 'Actions', label: 'Add a bot', sub: 'Bots', icon: 'M12 5v14M5 12h14', run: openAdd },
 		{ group: 'Actions', label: unread(current) ? 'Mark as read' : 'Mark as unread', sub: 'Current Bot', icon: ICONS.bell, run: () => toggleUnread(current) },
 		{ group: 'Actions', label: state.details ? 'Close details' : 'Open details', sub: 'Current Bot', icon: ICONS.panel, run: toggleDetails },
+		{ group: 'Actions', label: 'Manage', sub: 'Current Bot', icon: ICONS.gear, run: () => openManage() },
 		{ group: 'Actions', label: 'Keyboard shortcuts', sub: 'Help', icon: ICONS.keys, run: openShortcuts },
 		{ group: 'Actions', label: 'Compact sidebar', sub: 'View', icon: ICONS.rail, run: toggleCompact },
 		...TABS.map(([name, icon]) => ({ group: 'Settings', label: name, sub: 'Settings', icon, run: () => openSettings(name) })),
@@ -980,7 +1073,7 @@ document.addEventListener('keydown', e => {
 		e.preventDefault()
 		return
 	}
-	if (e.key === 'Escape') { closeMenu(); closeSettings(); closeShortcuts(); closeAdd(); $('convo').hidden = true }
+	if (e.key === 'Escape') { closeMenu(); closeSettings(); closeShortcuts(); closeAdd(); $('convo').hidden = true; if (state.manage && $('modal').hidden) closeManage() }
 	else if (ctrl && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') openAdd()
 	else if (ctrl && e.key === ',') openSettings()
 	else if (ctrl && e.key === '/') $('keys').hidden ? openShortcuts() : closeShortcuts()

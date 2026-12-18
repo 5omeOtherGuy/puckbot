@@ -277,6 +277,39 @@ img.puck.mini { width: 18px; height: 18px; }
 .entry time { color: var(--faint); font-weight: 400; }
 [hidden] { display: none !important; }
 
+/* Manage: a full-width page over the chat, measured from the capture: a ~124 px banner in the bot's color,
+   a 68 px avatar over its lower edge, and an 856 px column centred in the chat area. */
+#manage { position: absolute; inset: 0; z-index: 3; overflow-y: auto; background: var(--main); }
+#manage .top { position: absolute; top: 12px; right: 16px; z-index: 1; display: flex; gap: 8px; }
+#manage .share { height: 36px; padding: 0 18px; border-radius: 999px; background: light-dark(#1c1c1c, #1c1c1c); color: #fff; font-weight: 500; }
+#manage .shut { background: light-dark(#1c1c1c, #1c1c1c); color: #fff; }
+#manage .banner { height: 124px; background: linear-gradient(90deg, color-mix(in srgb, var(--banner) 70%, #fff), color-mix(in srgb, var(--banner) 30%, #fff)); }
+#manage .body { width: min(856px, calc(100% - 48px)); margin: -34px auto 48px; position: relative; }
+#manage .big { width: 68px; height: 68px; margin-left: 10px; }
+#manage h1 { margin: 6px 0 2px 12px; font-size: 26px; line-height: 32px; font-weight: 500; }
+#manage .describe { display: block; width: calc(100% - 12px); margin-left: 12px; padding: 2px 0; text-align: left; font-size: 15px; color: var(--ink); background: none; border: 0; outline: 0; }
+#manage .describe.empty { color: var(--muted); }
+#manage button.describe:hover:not(:disabled) { color: var(--ink); }
+#manage input.describe { border-bottom: 1px solid var(--line); }
+#manage .private { display: flex; align-items: center; gap: 6px; margin: 6px 0 0 12px; font-size: 15px; color: var(--muted); }
+#manage .private svg { width: 16px; height: 16px; }
+#manage .error { margin-left: 12px; color: var(--danger); font-size: 13px; }
+#manage .tabs { margin: 18px 0 4px 6px; }
+#manage h4 { display: flex; justify-content: space-between; align-items: center; margin: 28px 12px 10px; font-size: 14px; font-weight: 400; color: var(--muted); }
+#manage h4 .aside { font-size: 13px; color: var(--ink); }
+#manage h4 .aside:disabled { color: var(--muted); }
+#manage .group { border-radius: 12px; }
+#manage .item { min-height: 44px; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+#manage .item small { font-size: 13px; }
+#manage .chip { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; background: var(--highlight); color: var(--muted); }
+#manage .chip svg { width: 14px; height: 14px; }
+#manage .add-menu { display: flex; align-items: center; gap: 4px; }
+#manage .add-menu svg { width: 14px; height: 14px; }
+#manage .note { margin: 10px 12px 0; font-size: 13px; color: var(--muted); }
+#manage .later { margin: 24px 12px 0; font-size: 13px; color: var(--faint); }
+body.managing main header { visibility: hidden; }
+#details .manage-open { position: absolute; top: 12px; left: 16px; background: none; }
+
 /* Message actions: react, reply and more, small icons 12 px beside the bubble on hover; on the phone, after a tap. */
 #messages > .bubble { position: relative; }
 .acts { position: absolute; top: 50%; left: 100%; transform: translateY(-50%); display: none; gap: 4px; padding-left: 12px; }
