@@ -11,7 +11,7 @@ Use a made-up reading list. You need a personal Amp account with paid usage or i
 
 ## Try a first conversation
 
-1. [Install the app](../README.md#install-it). Add a bot named **Reader** with the job **Track my reading list**. Wait for its greeting. Check that Amp shows a private, pinned thread named Reader.
+1. [Install the app](../README.md#install-it). Add a bot named **Reader** with the job **Track my reading list**. Wait for its greeting. Check that Amp shows a private, pinned thread named Reader with the label bot.
 2. Send "Use bot_memory to remember that my reading code is lilac." Wait for one reply. Reload the page. Ask "Use bot_memory to recall my reading code." Check that the answer includes "lilac".
 3. Open the bot's thread in Amp. Send "Say hello once." Check that the reply appears in PuckBot too. Avoid sending from both places at the same time.
 4. Stop the local server with Ctrl+C. Run `bun run --cwd app/server start` from the `puckbot` folder. Refresh the page and check that Reader is still there.
