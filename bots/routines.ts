@@ -419,7 +419,10 @@ async function run(db: Database, r: Routine, action: 'due' | 'event' | 'inbox' |
 			occurrence = `${action}:${text(input.receipt, 'stable receipt', 160)}`
 			checkContent(occurrence)
 		}
-		const saved = db.run(`INSERT OR IGNORE INTO runs (routine, occurrence, version, started, status, timing, result) SELECT id, ?, version, ?, 'running', ?, NULL FROM routines WHERE id=? AND version=?`,
+		// A failed or canceled occurrence never produced a result, so the same receipt may claim it again.
+		const saved = db.run(`INSERT INTO runs (routine, occurrence, version, started, status, timing, result) SELECT id, ?, version, ?, 'running', ?, NULL
+			FROM routines WHERE id=? AND version=? ON CONFLICT(routine, occurrence) DO UPDATE SET version=excluded.version, started=excluded.started,
+			status='running', timing=excluded.timing, result=NULL, error=NULL WHERE runs.status IN ('failed', 'canceled')`,
 			[occurrence, now, timing, id, r.version])
 		if (!saved.changes) return { status: 'duplicate or superseded' }
 		const grant = assignment(db, id)

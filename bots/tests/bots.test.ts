@@ -439,6 +439,13 @@ test('a provider failure retries once on another model and a failed run records 
 	expect(failed).toMatchObject({ status: 'failed', error: 'Both providers are down' })
 	const history = JSON.parse(String(await h.call(alpha, 'bot_routine', { action: 'history', id: 'count' })))
 	expect(history.map((r: { status: string, error: string | null }) => [r.status, r.error])).toEqual([['failed', 'Both providers are down'], ['succeeded', null]])
+	h.ai.generate = async () => 'ten'
+	expect(JSON.parse(String(await h.call(alpha, 'bot_routine', { ...event, receipt: 'B' }))).status).toBe('succeeded')
+	expect(JSON.parse(String(await h.call(alpha, 'bot_routine', { ...event, receipt: 'B' }))).status).toBe('duplicate or superseded')
+	expect(JSON.parse(String(await h.call(alpha, 'bot_routine', { ...event, receipt: 'A' }))).status).toBe('duplicate or superseded')
+	const after = JSON.parse(String(await h.call(alpha, 'bot_routine', { action: 'history', id: 'count' })))
+	expect(after.map((r: { occurrence: string, status: string, error: string | null }) => [r.occurrence, r.status, r.error]))
+		.toEqual([['event:B', 'succeeded', null], ['event:A', 'succeeded', null]])
 })
 
 test('a mailbox routine reads one assigned account, pauses on repeated refusal and never falls back', async () => {
