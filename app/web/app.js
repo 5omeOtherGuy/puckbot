@@ -198,11 +198,43 @@ function sectionMenu(event, s) {
 // Grok Bot's small confirmation: a title, what happens, Cancel and a red action.
 function ask(title, text, label, run) {
 	const close = () => { $('ask').hidden = true }
+	$('ask').firstElementChild.className = 'box'
 	$('ask').firstElementChild.replaceChildren(el('h2', { textContent: title }), el('p', { textContent: text }),
 		el('div', {}, el('button', { className: 'pill-button', textContent: 'Cancel', onclick: close }), el('button', { className: 'pill-button danger', textContent: label, onclick: () => { close(); run() } })))
 	$('ask').onclick = e => { if (e.target === $('ask')) close() }
 	$('ask').hidden = false
 	$('ask').querySelector('.danger').focus()
+}
+// Grok Bot's Send feedback form. PuckBot's feedback goes to a public GitHub issue, so Send fills one
+// in for you to check and post, and the conversation ID stays out unless you tick it.
+function sendFeedback() {
+	const b = bot(state.open)
+	const close = () => { $('ask').hidden = true }
+	const check = (label, note) => {
+		const box = el('input', { type: 'checkbox' })
+		return [box, el('label', { className: 'check' }, box, el('span', {}, label, el('small', { textContent: note })))]
+	}
+	const [convo, convoRow] = check('Include current conversation ID', 'The issue is public, so anyone can read the ID.')
+	const [device, deviceRow] = check('Include additional device diagnostics', 'Adds your browser, screen and window size, and PuckBot version.')
+	convo.disabled = !b
+	const send = el('button', { className: 'pill-button primary', textContent: 'Send feedback', disabled: true, onclick: () => {
+		const lines = [text.value.trim()]
+		if (convo.checked) lines.push('', `Conversation ID: ${b.thread}`)
+		if (device.checked) lines.push('', `Browser: ${navigator.userAgent}`, `Screen: ${screen.width}×${screen.height} at ${devicePixelRatio}x, window ${innerWidth}×${innerHeight}`, `PuckBot: ${state.release || 'unknown'}`)
+		window.open(`${project}/issues/new?body=${encodeURIComponent(lines.join('\n'))}`, '_blank', 'noopener,noreferrer')
+		close()
+	} })
+	const text = el('textarea', { placeholder: 'What happened? What did you expect?', ariaLabel: 'Feedback', oninput: () => { send.disabled = !text.value.trim() } })
+	$('ask').firstElementChild.className = 'box feedback'
+	$('ask').firstElementChild.replaceChildren(
+		el('h2', { textContent: 'Send feedback' }),
+		el('button', { className: 'round close', type: 'button', ariaLabel: 'Close', onclick: close }, svg('M6 6l12 12M18 6 6 18')),
+		el('p', { textContent: "We value all feedback, whether it's a bug, an idea, or a question. Send opens a GitHub issue you can check before posting." }),
+		text, convoRow, deviceRow,
+		el('div', {}, el('button', { className: 'pill-button', textContent: 'Cancel', onclick: close }), send))
+	$('ask').onclick = e => { if (e.target === $('ask')) close() }
+	$('ask').hidden = false
+	text.focus()
 }
 
 // The thread's name for "Message from" lines, with a Puck when it is one of the bots.
@@ -1095,7 +1127,7 @@ function accountMenu(event) {
 		['Support', 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', [
 			['Help center', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17h.01', () => window.open(`${project}#readme`, '_blank', 'noopener,noreferrer')],
 			['Keyboard shortcuts', ICONS.keys, openShortcuts],
-			['Send feedback', 'M4 6h16v12H4zM4 7l8 6 8-6', () => window.open(`${project}/issues/new`, '_blank', 'noopener,noreferrer')],
+			['Send feedback', 'M4 6h16v12H4zM4 7l8 6 8-6', sendFeedback],
 			['About', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01', () => openSettings('General')],
 		]],
 		['Settings', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4', () => openSettings('General')],
