@@ -26,6 +26,185 @@ function el(tag, props = {}, ...children) {
 	return node
 }
 
+// Keep the same Puck mid-step when the sidebar polls or a reply redraws the chat.
+const portraits = new WeakMap()
+function portrait(b, place) {
+	const look = puckFor(b)
+	if (portraits.get(b)?.look !== look) portraits.set(b, { look })
+	return portraits.get(b)[place] ??= el('span', { className: 'portrait' }, puck(b))
+}
+
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+const front = { x: 0, y: 0 }
+// Only turning follows the pointer. Other poses are finishing their walk back.
+const poses = new Map()
+let turning, aimFrame, touchReset
+
+// All the 263 × 320 portraits share a round body above the legs. Wrap the
+// artwork around it, shortening the far cheek without shrinking the silhouette.
+function drawTurn(ctx, img, turn) {
+	ctx.drawImage(img, 28, 0)
+	if (!turn) return
+	for (let y = 13; y < 237; y += 4) {
+		const radius = Math.round(Math.sqrt(114 ** 2 - (y + 2 - 125) ** 2))
+		const cheek = Math.min(86, Math.floor(radius * 0.84))
+		const shift = Math.round(turn * Math.min(39, radius * 0.39))
+		const left = -cheek + Math.round(shift * (turn > 0 ? 1 : 0.42))
+		const right = cheek + Math.round(shift * (turn < 0 ? 1 : 0.42))
+		const strip = (a, b, start, end) => {
+			if (end > start) ctx.drawImage(img, 132 + a, y, b - a, 4, 160 + start, y, end - start, 4)
+		}
+		strip(-radius, -cheek, -radius, left)
+		strip(-cheek, 0, left, shift)
+		strip(0, cheek, shift, right)
+		strip(cheek, radius, right, radius)
+	}
+	const shade = ctx.createRadialGradient(160 + turn * 50, 102, 48, 160 + turn * 25, 110, 159)
+	shade.addColorStop(0, 'transparent')
+	shade.addColorStop(1, `rgb(5 3 10 / ${Math.abs(turn) * 0.42})`)
+	ctx.globalCompositeOperation = 'source-atop'
+	ctx.fillStyle = shade
+	ctx.fillRect(0, 0, 320, 320)
+	ctx.globalCompositeOperation = 'source-over'
+}
+
+// Build a strip once, on first approach. Only the browser's animation runs
+// during a step. The centre frame is the original, untouched portrait.
+function turnSheet(img, size) {
+	const pixels = Math.ceil(size * Math.min(devicePixelRatio, 3))
+	const sheet = el('canvas', { className: 'puck', width: 9 * pixels, height: pixels, ariaHidden: 'true' })
+	const ctx = sheet.getContext('2d')
+	ctx.imageSmoothingQuality = 'high'
+	const view = el('canvas', { width: 320, height: 320 }).getContext('2d')
+	for (let i = 0; i < 9; i++) {
+		view.clearRect(0, 0, 320, 320)
+		drawTurn(view, img, (i - 4) / 4)
+		ctx.drawImage(view.canvas, i * pixels, 0, pixels, pixels)
+	}
+	img.replaceWith(sheet)
+	return sheet
+}
+
+function facing(x, y, size) {
+	return {
+		transform: `translate(${x * 4}%, ${y * 7}%) rotate(${x * 4}deg) perspective(${size * 1.35}px) rotateX(${-y * 22}deg) rotateY(${x * 25}deg)`,
+		objectPosition: `${50 + Math.round(x * 4) * 12.5}% 50%`,
+	}
+}
+
+// Commit to one stiff-legged step. Only reconsider the destination once the
+// other foot lands, even if the pointer has doubled back in the meantime.
+function stepToward(pose) {
+	const { img, x, y, size, foot, target } = pose
+	const dx = target.x - x, dy = target.y - y
+	const distance = Math.hypot(dx, dy)
+	if (target === front && !distance) {
+		poses.delete(img)
+		return
+	}
+	if (target !== front && distance < 0.18) return
+	const steps = Math.ceil(distance / 0.52)
+	pose.x = steps === 1 ? target.x : x + dx / steps
+	pose.y = steps === 1 ? target.y : y + dy / steps
+	pose.foot = -foot
+	const from = facing(x, y, size), to = facing(pose.x, pose.y, size)
+	const lifted = { rotate: `${foot * 10}deg`, translate: `${foot * 10}% -3%` }
+	const planted = { rotate: '0deg', translate: '0 0' }
+	const frames = Math.abs(Math.round(x * 4) - Math.round(pose.x * 4))
+	img.style.transform = pose.x || pose.y ? to.transform : ''
+	img.style.objectPosition = to.objectPosition
+	pose.step = img.animate([
+		{ ...from, ...planted, easing: 'ease-out' },
+		{ ...from, ...lifted, offset: 0.32, easing: frames ? `steps(${frames + 1}, jump-none)` : 'linear' },
+		{ ...to, ...lifted, offset: 0.58, easing: 'ease-in' },
+		{ ...to, ...planted, offset: 0.83 },
+		{ ...to, ...planted },
+	], foot > 0 ? 300 : 340)
+	pose.step.onfinish = () => {
+		if (poses.get(img) !== pose) return
+		pose.step = null
+		stepToward(pose)
+	}
+}
+
+function faceFront() {
+	if (!turning) return
+	turning.target = front
+	if (!turning.step) stepToward(turning)
+	turning = null
+}
+
+function restPucks() {
+	cancelAnimationFrame(aimFrame)
+	clearTimeout(touchReset)
+	for (const { img, step } of poses.values()) {
+		step?.cancel()
+		img.style.transform = ''
+		img.style.objectPosition = ''
+	}
+	poses.clear()
+	turning = null
+}
+
+// Keep the current Puck through small gaps, or pick the nearest in open space.
+function nearbyPortrait(e) {
+	let nearest, best = Infinity
+	for (const frame of document.querySelectorAll('.portrait')) {
+		const { left, top, width, height } = frame.getBoundingClientRect()
+		if (!width || top + height < 0 || top > innerHeight) continue
+		const distance = Math.hypot(e.clientX - left - width / 2, e.clientY - top - height * 0.4)
+		if (turning?.img === frame.firstChild && distance <= width + 115) return frame
+		if (distance <= width + 75 && distance < best) {
+			nearest = frame
+			best = distance
+		}
+	}
+	return nearest
+}
+
+function followPointer(e) {
+	if (reducedMotion.matches || !e.isPrimary) return
+	const touch = e.pointerType === 'touch'
+	const row = e.target.closest('.home, #roster .row, #pill, .profile')
+	const openingChat = touch && row?.matches('.home, .row')
+	cancelAnimationFrame(aimFrame)
+	clearTimeout(touchReset)
+	aimFrame = requestAnimationFrame(() => {
+		// On phones the tap replaces the roster with the chat before this frame.
+		const owner = openingChat && $('pill').offsetWidth ? $('pill') : row
+		const frame = owner?.querySelector('.portrait') ?? e.target.closest('.portrait') ?? nearbyPortrait(e)
+		if (!frame) return faceFront()
+		const { left, top, width, height } = frame.getBoundingClientRect()
+		if (!width) return faceFront()
+		const dx = e.clientX - left - width / 2, dy = e.clientY - top - height * 0.4
+		let img = frame.firstChild
+		if (turning?.img !== img) {
+			faceFront()
+			if (img instanceof HTMLImageElement) {
+				if (!img.naturalWidth) return
+				img = turnSheet(img, width)
+			}
+			turning = poses.get(img) ?? { img, ...front, foot: dx < 0 ? -1 : 1 }
+			poses.set(img, turning)
+		}
+		const scale = Math.max(Math.hypot(dx, dy), width * 0.65)
+		turning.target = { x: dx / scale, y: dy / scale }
+		turning.size = width
+		if (!turning.step) stepToward(turning)
+		if (touch) touchReset = setTimeout(faceFront, 950)
+	})
+}
+document.addEventListener('pointermove', e => { if (e.pointerType !== 'touch') followPointer(e) })
+document.addEventListener('pointerup', e => { if (e.pointerType === 'touch') followPointer(e) })
+document.documentElement.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') restPucks() })
+document.addEventListener('pointercancel', restPucks)
+$('roster').addEventListener('scroll', restPucks)
+$('details').addEventListener('scroll', restPucks)
+$('manage').addEventListener('scroll', restPucks)
+window.addEventListener('resize', restPucks)
+window.addEventListener('blur', restPucks)
+reducedMotion.addEventListener('change', restPucks)
+
 // A small Markdown renderer for bot replies. Everything is escaped first; links must be http(s).
 function md(source) {
 	const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -89,14 +268,14 @@ function renderSidebar() {
 	const { home, pinned, listed, groups } = layout()
 	$('home').hidden = !home
 	if (!home) return void $('roster').replaceChildren()
-	$('home').replaceChildren(puck(home), el('span', { textContent: home.name }))
+	$('home').replaceChildren(portrait(home, 'sidebar'), el('span', { textContent: home.name }))
 	$('home').toggleAttribute('aria-current', state.open === home.id)
 	$('home').onclick = () => select(home.id)
 	$('home').oncontextmenu = e => menu(e, home)
 	const dot = b => (unread(b) || b.cards) && state.open !== b.id ? el('i', { className: 'dot', ariaLabel: b.cards ? 'Needs your decision' : 'Unread' }) : null
 	// Pinned bots sit beside home as large Pucks; hovering one shows its name and latest message.
 	$('top').replaceChildren($('home'), ...pinned.map(b => {
-		const tile = el('button', { className: 'home', onclick: () => { $('peek').hidden = true; select(b.id) }, oncontextmenu: e => menu(e, b) }, puck(b), el('span', { textContent: b.name }), dot(b))
+		const tile = el('button', { className: 'home', onclick: () => { $('peek').hidden = true; select(b.id) }, oncontextmenu: e => menu(e, b) }, portrait(b, 'pinned'), el('span', { textContent: b.name }), dot(b))
 		tile.toggleAttribute('aria-current', state.open === b.id)
 		tile.onmouseenter = () => {
 			const box = tile.getBoundingClientRect()
@@ -116,7 +295,7 @@ function renderSidebar() {
 	const row = (b, id) => {
 		const button = el('button', { className: 'row', title: b.name, onclick: () => select(b.id), oncontextmenu: e => menu(e, b),
 			draggable: id !== undefined, ondragstart: e => { dragging = b.id; e.dataTransfer.setData('text/plain', b.name) }, ondragend: () => { dragging = undefined } },
-			puck(b), el('div', {}, el('b', { textContent: b.name }), el('span', { textContent: b.preview.split('\n')[0].replace(/[*`#]/g, '') })), dot(b))
+			portrait(b, 'sidebar'), el('div', {}, el('b', { textContent: b.name }), el('span', { textContent: b.preview.split('\n')[0].replace(/[*`#]/g, '') })), dot(b))
 		button.toggleAttribute('aria-current', state.open === b.id)
 		return el('li', id === undefined ? {} : drop(id), button)
 	}
@@ -416,7 +595,7 @@ function renderChat() {
 	// With no bots, phones show the welcome screen in place of the empty list.
 	if (!b) { document.body.classList.add('open'); return void welcome() }
 	document.documentElement.style.setProperty('--bot', settings.accent === 'black' ? 'light-dark(#1c1c1c, #f5f5f5)' : ACCENTS[puckFor(b)])
-	$('pill').replaceChildren(puck(b), b.name)
+	$('pill').replaceChildren(portrait(b, 'chat'), b.name)
 	$('input').placeholder = `Message ${b.name}`
 	const chat = chats[b.id]
 	const scroll = $('scroll')
@@ -544,7 +723,7 @@ function renderDetails() {
 	const tabButton = name => el('button', { textContent: name, role: 'tab', ariaSelected: String(tab === name), onclick: () => { state.tab = name; renderDetails() } })
 	const item = (title, sub, ...rest) => el('div', { className: 'item' }, el('div', {}, title, sub ? el('small', { textContent: sub }) : null), ...rest)
 	const when = at => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
-	const head = el('div', { className: 'profile' }, puck(b),
+	const head = el('div', { className: 'profile' }, portrait(b, 'profile'),
 		el('h2', {}, b.name, el('button', { className: 'round edit-name', ariaLabel: 'Edit name and label', title: 'Edit name and label', disabled: !d || !!data?.saving, onclick: () => startEdit(b) }, svg('M4 20h4L19 9l-4-4L4 16z'))),
 		d?.title ? el('span', { className: 'label', textContent: d.title }) : null,
 		data?.saving ? el('span', { className: 'label thinking', textContent: `${b.name} is saving the change` }) : null,
@@ -880,7 +1059,7 @@ function renderManage() {
 			el('button', { className: 'round shut', ariaLabel: 'Close', title: 'Close', onclick: closeManage }, svg('M6 6l12 12M18 6 6 18'))),
 		el('div', { className: 'banner' }),
 		el('div', { className: 'body' },
-			puck(b, 'big'),
+			portrait(b, 'manage'),
 			el('h1', { textContent: b.name }),
 			description,
 			el('p', { className: 'private' }, svg('M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'), 'Private to you'),
