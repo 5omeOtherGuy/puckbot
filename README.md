@@ -100,7 +100,7 @@ See the [tool reference](docs/plugin.md), the [bot guide](bots/README.md) and [h
 - **One message at a time per bot.** PuckBot queues the rest. A message you send from Amp while PuckBot is waiting on the same bot can mix the two answers.
 - **No phone app.** The layout fits narrow screens. Your phone's `localhost` doesn't reach your computer. For optional private network access, see the [server notes](app/server/README.md).
 - Voice, attachments and Share are disabled. Vault is a placeholder in Settings.
-- **Not included in this release:** the host coordinator that delivers email, Slack, GitHub and webhook events to bots, its owner desk for approving drafts, and handoffs to isolated guest machines. The plugin tools for those (`bot_connect`, Slack and mailbox routines, `timer: true`) report that no coordinator is connected.
+- **The coordinator is optional and early.** The [coordinator](docs/coordinator.md) delivers email, Slack, GitHub and webhook events to bots. Run it on your own computer or an Amp Box. Its owner desk for approving drafts, and with it outgoing mail, Slack replies and calendar changes, needs your own computer. Handoffs to isolated guest machines are not included. Without a coordinator, the plugin tools for those (`bot_connect`, Slack and mailbox routines, `timer: true`) report that no coordinator is connected.
 - Memory is a list of short notes, ranked by word matches. A bot sees its eight most recent notes at the start of a turn and searches for older ones. It does not summarize or reorganize what it knows over time.
 - Bot avatars load from Amp's public image server at runtime. They are not part of this repository.
 
@@ -108,7 +108,6 @@ See the [tool reference](docs/plugin.md), the [bot guide](bots/README.md) and [h
 
 - **The PuckBot app:** voice, attachments, approvals in chat, and a hosted version for phones.
 - **Long-term memory:** a nightly "dream" pass that consolidates notes into lasting facts, and better recall across months of chat.
-- **The coordinator:** a release you can run yourself, so bots can react to email, Slack, calendars and webhooks.
 - A one-step installer for Windows.
 
 ## Run the tests
@@ -119,6 +118,7 @@ bun test bots
 
 The tests use temporary databases, local Git repositories and simulated Amp calls. They need no account.
 On Linux, run `bash tests/update.sh` to test an upgrade and rollback with temporary releases and plugins. It needs `script` from util-linux.
+To test the coordinator, see [Test the coordinator](docs/coordinator.md#test-the-coordinator).
 
 ## Remove it
 

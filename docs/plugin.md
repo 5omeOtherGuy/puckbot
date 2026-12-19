@@ -19,4 +19,4 @@ The [plugin entry point](../bots/index.ts) registers tools in Amp. Ask for a too
 | `bot_routine` | Save a self-contained text job, run it, or inspect history. | The model has no tools or chat history. Configure a wake source separately. |
 | `bot_connect` | Register the bot's encrypted wake endpoint with the coordinator. | Available with wake settings and `AMP_BOT_INBOX`. Requires the configured top-level thread and a saved wake task. |
 
-The coordinator exposes separate MCP tools, including `senders`, `wake_events`, and `acknowledge`. Their module name comes from the Amp connection. The coordinator is not part of the pre-alpha release, so these tools are unavailable there.
+The coordinator exposes separate MCP tools, including `senders`, `wake_events`, and `acknowledge`. Their module name comes from the Amp connection. Without a [coordinator](coordinator.md), these tools are unavailable.

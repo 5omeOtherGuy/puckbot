@@ -1,0 +1,12 @@
+build: >-
+  rm -rf dist && mkdir dist && cp *.py dist/ && rm -f dist/test_*.py &&
+  uv pip install --quiet --target dist/site --python-version 3.12 --python-platform x86_64-manylinux_2_39
+  -r requirements.txt
+source: false
+artifacts: [dist]
+services:
+  inbox:
+    command: python3 -B box.py
+    cwd: dist
+    env:
+      PYTHONPATH: site

@@ -18,6 +18,10 @@ jobs:
           bun install --frozen-lockfile
           node_modules/.bin/amp --version
       - run: bun test bots
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Test the coordinator
+        working-directory: coordinator
+        run: uv run --no-project --python 3.12 --with-requirements requirements.txt python -B -m unittest discover
       - run: bash tests/update.sh
       - name: Check the version and release notes
         run: |

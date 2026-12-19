@@ -1,0 +1,9 @@
+authres==1.2.0
+cryptography==51.0.1
+httpx==0.29.0
+icalendar==7.3.3
+mcp==1.30.0
+pydantic==2.14.4
+PyJWT[crypto]==2.15.1
+starlette==1.10.0
+uvicorn==0.58.0
