@@ -25,14 +25,35 @@ The bundled Amp CLI, which uses this computer's Amp login, still reads Connect a
 | `PUCKBOT_BOTS` | unset | A fixed bot list instead of `bots.json`: `id=Name=T-…[=backup URL]`, comma-separated. Disables **Add a bot**. |
 | `AMP_CLI_PATH` | unset | Fallback if the bundled CLI is absent. It doesn't override the installed package. |
 | `PUCKBOT_ALLOWED_LOGIN` | unset | Accept only requests that carry this Tailscale login. See below. |
-| `OPENAI_API_KEY` | unset | An OpenAI API key for dictation in any language. See below. |
-| `PUCKBOT_DICTATION_LANGUAGES` | unset | The languages you dictate in, such as `de,en`, as a hint to OpenAI. |
+| `OPENAI_API_KEY` | unset | Turns on OpenAI dictation. See below. |
+| `DEEPGRAM_API_KEY` | unset | Turns on Deepgram dictation. |
+| `ELEVENLABS_API_KEY` | unset | Turns on ElevenLabs dictation. |
+| `PUCKBOT_WHISPER_URL` | unset | A [whisper.cpp](https://github.com/ggml-org/whisper.cpp) server on this computer, such as `http://127.0.0.1:8178`, for local dictation. |
+| `PUCKBOT_DICTATION_LANGUAGES` | unset | The languages you dictate in, such as `de,en`, as a hint to the providers that take one. |
 
 ## Dictation
 
-Without `OPENAI_API_KEY`, the microphone button uses the browser's speech recognition. It hears one language, set in Settings › General, and Chrome sends the audio to Google.
+Settings › General › Dictation picks who turns speech into text, on each device. Providers the server has no key or address for are listed but greyed out. Without a choice, PuckBot uses the first one set up, and the browser last.
 
-With a key, the page records you, and `POST /api/transcribe` sends the recording as the browser made it (WebM in Chrome, MP4 in Safari) to OpenAI's `gpt-transcribe`. The model detects the language itself, so you can switch languages while you speak. A prompt asks for clean text without filler words such as "um" or "ähm". OpenAI bills each recording by its length. The key stays on this computer and never reaches the browser or the log. Use a key from a separate OpenAI project with a monthly budget.
+| Provider | Languages | Where the audio goes | Cost |
+| --- | --- | --- | --- |
+| Browser | One at a time, set in Settings | Chrome sends it to Google; Firefox can't dictate | Free |
+| OpenAI `gpt-live-transcribe`, live | Any, also switching mid-recording | OpenAI | Billed by length |
+| Deepgram Nova-3, `language=multi` | 55, also switching mid-sentence | Deepgram | Billed by length |
+| ElevenLabs Scribe v3 | 90+ | ElevenLabs | Billed by length |
+| Whisper (whisper.cpp) | Any, switching between sentences | Stays on this computer | Free, needs a GPU to be quick |
+
+OpenAI writes the words into the message box while you speak. The page streams the microphone as 24 kHz PCM over a WebSocket to `GET /api/listen`, which accepts only sockets opened by PuckBot's own page and passes the audio to an OpenAI realtime transcription session with the key. Tapping the microphone again commits the audio, and the final transcript replaces the words typed so far. The session gets the languages from `PUCKBOT_DICTATION_LANGUAGES` and a prompt asking for text without filler words such as "um" or "ähm", as does OpenAI file dictation.
+
+For the other server providers, the page records you and `POST /api/transcribe?provider=<name>` passes the recording on with the key, which never reaches the browser or the log. ElevenLabs gets `no_verbatim`, and Deepgram leaves filler words out by default. Use keys from separate projects with a monthly budget.
+
+Whisper picks one language per request, so for Whisper the page cuts the recording at pauses of half a second or more and sends each piece as 16 kHz WAV, without the pieces that hold no speech. To set it up, build `whisper-server` from whisper.cpp (with CUDA if the computer has an NVIDIA GPU), download a multilingual model such as `ggml-large-v3-turbo-q5_0.bin`, and run:
+
+```sh
+whisper-server -m ggml-large-v3-turbo-q5_0.bin --host 127.0.0.1 --port 8178 -l auto
+```
+
+Google Cloud's Chirp 3 and AssemblyAI aren't offered: Chirp 3 transcribes only the main language of a recording and needs a Google Cloud service account, and AssemblyAI takes an upload and then polling for the result.
 
 ## Security
 

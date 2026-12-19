@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { plugins, servers, skills, tools, type Apps, type Tool } from './apps.ts'
 import { total, usage, week, type Usage } from './usage.ts'
 import { Backup } from './details.ts'
+import { listen, live, providers, ready as readyDictation, text as dictationText } from './dictation.ts'
 import { EDIT, SETUP, parse, ROUTINE_EDIT, shown, type Message } from './history.ts'
 import { version } from './package.json'
 import { availableUpdate } from './releases.ts'
@@ -31,11 +32,6 @@ const release = Bun.spawnSync(['git', 'rev-parse', '--short', 'HEAD'], { cwd: im
 let updateCheck: Promise<string | null> | undefined
 let nextCheck = 0
 const allowedLogin = process.env.PUCKBOT_ALLOWED_LOGIN ?? ''
-// OpenAI's transcription turns dictation into text in whatever languages you speak. The key stays here.
-const openaiKey = process.env.OPENAI_API_KEY ?? ''
-const openaiBase = (process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1').replace(/\/$/, '')
-// Optional hint such as "de,en": the languages you dictate in, which helps when you switch mid-recording.
-const dictationLanguages = (process.env.PUCKBOT_DICTATION_LANGUAGES ?? '').split(',').map(l => l.trim()).filter(Boolean)
 // How often to read each bot's state, to pick up messages sent from Amp or by routines.
 const pollMs = Number(process.env.PUCKBOT_POLL_MS ?? 3000)
 const historyLimit = 200
@@ -390,28 +386,21 @@ async function pollDesk() {
 }
 if (desk) void pollDesk()
 
-// Dictation: the page's recording as the browser made it (WebM on Chrome, MP4 on Safari), up to
-// OpenAI's 25 MB, to gpt-transcribe, which detects the language itself. The prompt asks for the
-// message without filler words, since you dictate to send it.
+// Dictation: the page's recording, up to 25 MB, to the provider it chose in Settings (dictation.ts).
 const AUDIO: Record<string, string> = { 'audio/webm': 'webm', 'audio/mp4': 'mp4', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/mpeg': 'mp3' }
-async function transcribe(req: Request) {
-	if (!openaiKey) return new Response('dictation runs in the browser', { status: 404 })
-	const extension = AUDIO[req.headers.get('content-type')?.split(';')[0].trim() ?? '']
-	if (!extension) return new Response('send webm, mp4, ogg, wav or mp3 audio', { status: 415 })
+async function transcribe(req: Request, name: string) {
+	const provider = providers[name]
+	if (!provider?.ready) return new Response('that dictation provider is not set up', { status: 404 })
+	const type = req.headers.get('content-type')?.split(';')[0].trim() ?? ''
+	if (!AUDIO[type]) return new Response('send webm, mp4, ogg, wav or mp3 audio', { status: 415 })
 	const audio = await req.arrayBuffer()
 	if (audio.byteLength > 25_000_000) return new Response('too long', { status: 413 })
-	const form = new FormData()
-	form.append('file', new Blob([audio]), `dictation.${extension}`)
-	form.append('model', 'gpt-transcribe')
-	form.append('prompt', 'A chat message dictated to an assistant. Write it as clean text with punctuation, without filler words such as um, uh, äh or ähm.')
-	for (const language of dictationLanguages) form.append('languages[]', language)
-	const response = await fetch(`${openaiBase}/audio/transcriptions`, { method: 'POST', headers: { authorization: `Bearer ${openaiKey}` }, body: form, signal: AbortSignal.timeout(120_000) }).catch(() => null)
+	const response = await Promise.race([provider.send({ audio, type, extension: AUDIO[type] }), Bun.sleep(120_000).then(() => null)]).catch(() => null)
 	if (!response?.ok) {
-		console.error(`dictation failed: OpenAI answered ${response?.status ?? 'nothing'}`)
+		console.error(`dictation with ${name} failed: it answered ${response?.status ?? 'nothing'}`)
 		return new Response('transcription failed', { status: 502 })
 	}
-	const { text } = (await response.json().catch(() => ({}))) as { text?: unknown }
-	return Response.json({ text: String(text ?? '').replace(/\s+/g, ' ').trim() })
+	return Response.json({ text: dictationText(name, await response.json().catch(() => ({}))) })
 }
 // Decisions in flight, so a double tap or a second device can't send the same one twice at once.
 const deciding = new Set<string>()
@@ -593,11 +582,22 @@ function sse(channel: BotChannel, since: number, signal: AbortSignal) {
 	)
 }
 
-Bun.serve({
+type Listener = ReturnType<typeof listen>
+Bun.serve<{ listener?: Listener }>({
 	hostname: '127.0.0.1',
 	port,
 	idleTimeout: 0,
-	async fetch(req) {
+	// Live dictation (dictation.ts): binary messages are audio, the text "stop" ends it.
+	websocket: {
+		idleTimeout: 120,
+		open(ws) { ws.data.listener = listen({ send: text => ws.send(text), close: () => ws.close() }) },
+		message(ws, message) {
+			if (typeof message === 'string') { if (message === 'stop') ws.data.listener?.stop() }
+			else ws.data.listener?.audio(message)
+		},
+		close(ws) { ws.data.listener?.close() },
+	},
+	async fetch(req, server) {
 		if (!trusted(req)) return new Response('forbidden', { status: 403 })
 		const url = new URL(req.url)
 		const [, api, botId, action] = url.pathname.split('/')
@@ -622,8 +622,20 @@ Bun.serve({
 				return new Response('GitHub unavailable', { status: 503 })
 			}
 		}
-		if (!botId) return Response.json([...channels.values()].map(channel => channel.summary()), { headers: { 'x-puckbot-release': release, 'x-puckbot-version': version, 'x-puckbot-dictation': openaiKey ? 'server' : 'browser' } })
-		if (botId === 'transcribe' && req.method === 'POST') return transcribe(req)
+		if (!botId) return Response.json([...channels.values()].map(channel => channel.summary()), { headers: { 'x-puckbot-release': release, 'x-puckbot-version': version, 'x-puckbot-dictation': readyDictation().join(','), 'x-puckbot-live': live() ? 'openai' : '' } })
+		// A page on another site can open a socket with the owner's cookies and Tailscale identity,
+		// so the socket must come from this page's own address.
+		if (botId === 'listen' && req.method === 'GET') {
+			if (!live()) return new Response('live dictation is not set up', { status: 404 })
+			const origin = req.headers.get('origin') ?? ''
+			const hosts = [req.headers.get('host'), req.headers.get('x-forwarded-host')].filter(Boolean)
+			if (!hosts.some(host => origin === `https://${host}` || origin === `http://${host}`)) {
+				console.error(`live dictation refused a socket from another address`)
+				return new Response('forbidden', { status: 403 })
+			}
+			return server.upgrade(req, { data: {} }) ? undefined : new Response('expected a WebSocket', { status: 400 })
+		}
+		if (botId === 'transcribe' && req.method === 'POST') return transcribe(req, url.searchParams.get('provider') ?? '')
 		if (botId === 'usage' && req.method === 'GET') {
 			await readUsage(url.searchParams.has('fresh') ? 30_000 : 10 * 60_000)
 			return Response.json(usageRead)
