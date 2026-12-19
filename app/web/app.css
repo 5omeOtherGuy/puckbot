@@ -150,6 +150,9 @@ main header > * { pointer-events: auto; }
 #composer textarea::placeholder { color: var(--faint); }
 #composer .voice { background: var(--bot); color: #fff; }
 #composer .voice:disabled { background: var(--selected); color: var(--faint); }
+#composer.listening #dictate { background: var(--bot); color: #fff; animation: listening 1.4s ease-in-out infinite; }
+@keyframes listening { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bot) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { #composer.listening #dictate { animation: none; } }
 #composer .arrow { display: none; }
 #composer.typing .wave { display: none; }
 #composer.typing .arrow { display: block; }
@@ -408,7 +411,8 @@ body.managing main header { visibility: hidden; }
 #reply span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #reply svg { width: 16px; height: 16px; flex: none; }
 #reply .round { width: 26px; height: 26px; background: none; }
-#composer:has(#reply:not([hidden])) { flex-wrap: wrap; }
+#composer:has(#reply:not([hidden]), #heard:not([hidden])) { flex-wrap: wrap; }
+#heard { flex-basis: 100%; padding: 6px 4px 0 12px; color: var(--danger); font-size: 13px; }
 
 /* Connect apps (Ctrl+Shift+M): Grok Bot's 900×700 plugin catalog, measured from a Grok Bot capture. */
 #apps { position: fixed; inset: 0; z-index: 9; background: var(--scrim); display: grid; place-items: center; }

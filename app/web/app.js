@@ -1452,7 +1452,7 @@ function openShortcuts() {
 		[['Essentials', [['Search', [['Ctrl', 'K'], ['Ctrl', 'Shift', 'F']], 'or'], ['New Bot', [['Ctrl', 'N']]], [send[0], send[3], , true, send[1], send[2]],
 			['Go to Bot', [['Ctrl', '1–9']]], ['Compact sidebar', [['Ctrl', 'B']]], ['Settings', [['Ctrl', ',']]], ['Keyboard shortcuts', [['Ctrl', '/']]]]],
 		 ['Chat', [['Focus chat', [['Ctrl', 'I']]], ['Find in chat', [['Ctrl', 'F']]], ['Mark as unread / read', [['Ctrl', 'Alt', 'U']]],
-			['Dictate', [['Ctrl', 'D']], , false, null, 'Hold to talk'], ['Add selection to chat', [['Ctrl', 'L']]]]]],
+			['Dictate', [['Ctrl', 'D']], , Boolean(Speech), null, 'Hold to talk'], ['Add selection to chat', [['Ctrl', 'L']]]]]],
 		[['Navigation', [['Previous / next Bot', [['Alt', '↑'], ['Alt', '↓']], '/'], ['Back / forward', [['Ctrl', '['], ['Ctrl', ']']], '/'],
 			['Switch Bots', [['Ctrl', '`']]]]],
 		 ['Panels', [['Details', [['Ctrl', 'Alt', 'B']]], ['Skills', [['Ctrl', 'Shift', 'W']], , false], ['Connect apps', [['Ctrl', 'Shift', 'M']]]]],
@@ -1553,6 +1553,42 @@ $('input').onkeydown = e => {
 	const ctrl = e.ctrlKey || e.metaKey
 	if (settings.ctrlEnter ? ctrl : !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit() }
 }
+// Dictate types what you say into the message box. It uses the browser's speech recognition,
+// which in Chrome sends the audio to Google, so the button says where the audio goes.
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition
+let hearing = null, held = false
+const HEARD = {
+	'audio-capture': 'No microphone found. Please connect a microphone and try again.',
+	'not-allowed': "Microphone access is blocked. Allow it in your browser's site settings and try again.",
+	'service-not-allowed': "Your browser's speech service is turned off. Turn it on and try again.",
+	network: "Your browser's speech service can't be reached. Try again later.",
+}
+function dictate(on) {
+	if (!on || hearing) return void hearing?.stop()
+	const input = $('input')
+	const before = input.value && !/\s$/.test(input.value) ? `${input.value} ` : input.value
+	hearing = Object.assign(new Speech(), { continuous: true, interimResults: true, lang: navigator.language })
+	hearing.onresult = e => {
+		input.value = before + [...e.results].map(r => r[0].transcript).join('').trimStart()
+		input.oninput()
+	}
+	// Like Grok Bot, a failed start shows one red line above the message box until the next try.
+	hearing.onerror = e => {
+		const why = HEARD[e.error]
+		if (why) Object.assign($('heard'), { hidden: false, textContent: why })
+	}
+	hearing.onend = () => { hearing = null; held = false; $('composer').classList.remove('listening') }
+	$('heard').hidden = true
+	$('composer').classList.add('listening')
+	hearing.start()
+	input.focus()
+}
+if (Speech) {
+	Object.assign($('dictate'), { hidden: false, title: "Dictate. Your browser's speech service hears the audio" })
+	$('dictate').onclick = () => dictate(!hearing)
+	// Holding Ctrl+D talks, as in Grok Bot. Letting go of either key stops.
+	document.addEventListener('keyup', e => { if (held && (e.key === 'Control' || e.key === 'Meta' || e.key.toLowerCase() === 'd')) dictate(false) })
+}
 $('account').onclick = accountMenu
 $('new').onclick = openAdd
 $('add').onclick = e => { if (e.target === $('add')) closeAdd() }
@@ -1584,6 +1620,7 @@ document.addEventListener('keydown', e => {
 	else if (e.key === 'Escape') { closeMenu(); closeSettings(); closeShortcuts(); closeAdd(); $('convo').hidden = true; if (state.manage && $('modal').hidden) closeManage() }
 	else if (ctrl && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') openAdd()
 	else if (ctrl && e.key === ',') openSettings()
+	else if (ctrl && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd' && Speech && bot(state.open)) { if (!e.repeat && !hearing) { held = true; dictate(true) } }
 	else if (ctrl && e.shiftKey && e.key.toLowerCase() === 'm') $('apps').hidden ? openApps() : closeApps()
 	else if (ctrl && e.key === '/') $('keys').hidden ? openShortcuts() : closeShortcuts()
 	else if (ctrl && (e.key.toLowerCase() === 'k' || (e.shiftKey && e.key.toLowerCase() === 'f'))) openPalette()

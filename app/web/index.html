@@ -31,9 +31,10 @@
 		<section id="manage" aria-label="Manage bot" hidden></section>
 		<form id="composer" autocomplete="off">
 			<div id="reply" hidden></div>
+			<div id="heard" role="alert" hidden></div>
 			<button type="button" class="round" aria-label="Attach" disabled><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12" /></svg></button>
 			<textarea id="input" rows="1" aria-label="Message"></textarea>
-			<button type="button" class="round" aria-label="Dictate" disabled><svg viewBox="0 0 24 24"><rect x="9.5" y="4" width="5" height="10" rx="2.5" /><path d="M7 11.5a5 5 0 0 0 10 0M12 16.5V20" /></svg></button>
+			<button type="button" class="round" id="dictate" aria-label="Dictate" hidden><svg viewBox="0 0 24 24"><rect x="9.5" y="4" width="5" height="10" rx="2.5" /><path d="M7 11.5a5 5 0 0 0 10 0M12 16.5V20" /></svg></button>
 			<button class="round voice" id="send" aria-label="Start voice chat" disabled><svg viewBox="0 0 24 24" class="wave"><path d="M6 10v4M9 7v10M12 5v14M15 8v8M18 10v4" /></svg><svg viewBox="0 0 24 24" class="arrow"><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
 		</form>
 	</main>
