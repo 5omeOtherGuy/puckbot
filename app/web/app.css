@@ -227,6 +227,34 @@ main header > * { pointer-events: auto; }
 .pill-button { flex: none; height: 32px; padding: 0 16px; border-radius: 16px; background: light-dark(#f2f2f2, #2a2a2a); }
 .pill-button.danger { background: light-dark(#cd2834, #d8303c); color: #fff; }
 .pill-button:disabled { opacity: 0.5; }
+a.pill-button { display: grid; place-items: center; color: inherit; text-decoration: none; }
+a.pill-button.go { background: var(--primary); color: #fff; }
+/* Settings › Usage, after Grok Bot's usage cards: a big total, a stacked bar, its legend, and a daily chart. */
+.set .amount { font-size: 22px; font-variant-numeric: tabular-nums; }
+.set .amount.small { font-size: 15px; }
+.set.usage { padding: 16px 21px 18px; }
+.set.usage > div { min-height: 0; padding: 0; border: 0; }
+.usage .big { margin: 0; font-size: 30px; line-height: 38px; color: inherit; }
+.set.week { margin-top: 30px; }
+.usage p { margin: 4px 0 0; color: var(--muted); }
+.usage .stack { display: flex; align-items: stretch; gap: 3px; height: 8px; margin-top: 22px; border-radius: 4px; overflow: hidden; }
+.usage .legend { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 14px 0 0; padding: 0; list-style: none; }
+.usage .legend li { display: grid; gap: 4px; }
+.usage .legend span { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.usage .legend b { margin-left: 16px; font-weight: 400; }
+.usage .legend i, .usage .tip i { width: 8px; height: 8px; border-radius: 50%; }
+.usage .plot { position: relative; margin-top: 22px; }
+.usage .chart { display: block; width: 100%; height: auto; overflow: visible; stroke: none; stroke-width: 1; }
+.usage .chart text { font-size: 14px; fill: var(--muted); }
+.usage .chart .grid { stroke: var(--line); }
+.usage .chart .guide { stroke: var(--muted); stroke-dasharray: 3 3; }
+.usage .chart .ring { fill: var(--card); stroke-width: 2; }
+.usage .tip { position: absolute; top: 0; width: 190px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); box-shadow: 0 6px 20px rgb(0 0 0 / 0.2); font-size: 14px; pointer-events: none; }
+.usage .tip b { display: block; margin-bottom: 6px; font-weight: 400; color: var(--muted); }
+.usage .tip div { display: flex; align-items: center; gap: 8px; line-height: 26px; }
+.usage .tip div span:last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
+.usage .tip i { border-radius: 2px; }
+.usage .tip .sum { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 /* Once the page title scrolls away, it shows in a centred bar at the top of the page. */
 .dialog .bar { position: absolute; top: 0; left: 216px; right: 0; height: 56px; display: grid; place-items: center; font-weight: 500; background: var(--main); border-bottom: 1px solid var(--line); visibility: hidden; }
 .dialog .bar.shown { visibility: visible; }
@@ -398,7 +426,6 @@ body.managing main header { visibility: hidden; }
 #apps .ok svg { width: 13px; height: 13px; }
 #apps .ok.added { background: none; }
 #apps .ok.added svg { color: #2f9e5b; }
-#apps a.pill-button { display: grid; place-items: center; color: inherit; text-decoration: none; }
 #apps .custom { display: flex; justify-content: center; margin: 32px 0 8px; }
 #apps .later { margin: 16px 0 0; }
 /* An app's page: big icon and name, then grouped cards with 13 px grey headings. */
