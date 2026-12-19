@@ -17,6 +17,7 @@ import { reasons, routine } from './routines.ts'
 import { createTask, editTask, openTasks, reconcileTasks } from './tasks.ts'
 import { complete, dropped, recoverWorkers, stopAll, worker, workerAgent, workerNudges, workPage } from './workers.ts'
 import { consolidate, group, sharedNotes, team, updates } from './team.ts'
+import { refusalNotice, tidyJobs, type JobCheck } from './jobs.ts'
 
 export const description = 'Run independent bots in private orbs with per-bot Amp repository backups, a roster, dated memory, signed wakes and handoffs to your Amp runners.'
 
@@ -175,6 +176,8 @@ export default async function bots(amp: PluginAPI) {
 	const briefings = new Map<string, Briefing>()
 	const turns = new Map<string, { turn: string; project: string; posts: string[]; journalPending: boolean }>()
 	let connector: { thread: string; module: string; secret: string } | undefined
+	const tidied = new Map<string, number>()
+	const jobChecks = new Map<string, JobCheck>()
 	amp.on('agent.start', async ({ thread, id, message }, ctx) => {
 		if (message?.startsWith('[bot job ')) {
 			const parent = await ctx.thread.parentThreadID()
@@ -342,6 +345,24 @@ export default async function bots(amp: PluginAPI) {
 						// The shared commit removes the entries and saves the selection together. Retry pending entries next turn.
 					}
 				}
+			}
+		}
+		if (status === 'done' && existsSync(path(thread.id))) {
+			const archive = Date.now() - (tidied.get(thread.id) ?? 0) >= 3_600_000
+			if (archive) tidied.set(thread.id, Date.now())
+			try {
+				await checkAccess(ctx.tools, thread.id)
+				using db = open(thread.id)
+				if (!profile(db)) return
+				const tracked = db.query("SELECT 1 FROM tasks WHERE worker=? AND status IN ('unstarted','started','review')")
+				const { refused } = await tidyJobs(ctx.tools, thread.id, {
+					archive, memory: jobChecks,
+					openTask: job => !!tracked.get(job),
+					transcript: async job => JSON.parse((await promisify(execFile)('amp', ['threads', 'export', job], { maxBuffer: 256 * 1024 * 1024 })).stdout),
+				})
+				if (refused.length) await amp.threads.get(thread.id).appendUserMessage({ type: 'user-message', content: refusalNotice(refused) })
+			} catch {
+				// Labels and archiving are housekeeping. The next finished turn tries again.
 			}
 		}
 	})

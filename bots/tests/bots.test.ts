@@ -33,7 +33,7 @@ afterEach(() => {
 	for (const dispose of disposals.splice(0)) dispose()
 	jest.useRealTimers()
 	setSystemTime()
-	for (const key of ['AMP_ORB', 'AMP_PROJECT_ID', 'AMP_BOT_WORKER_PROJECT', 'AMP_BOT_WAKE_THREAD', 'AMP_BOT_WAKE_SECRET', 'AMP_BOT_INBOX', 'AMP_BOT_PEER_MAIL', 'AMP_BOT_COMPUTERS', 'PATH', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_ALLOW_PROTOCOL', 'GIT_TRACE_PACKET']) {
+	for (const key of ['AMP_ORB', 'AMP_PROJECT_ID', 'AMP_BOT_WORKER_PROJECT', 'AMP_BOT_WAKE_THREAD', 'AMP_BOT_WAKE_SECRET', 'AMP_BOT_INBOX', 'AMP_BOT_PEER_MAIL', 'AMP_BOT_COMPUTERS', 'AMP_BOT_JOB_ARCHIVE_DAYS', 'PATH', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_ALLOW_PROTOCOL', 'GIT_TRACE_PACKET']) {
 		if (env[key] === undefined) delete process.env[key]
 		else process.env[key] = env[key]
 	}
@@ -1982,3 +1982,77 @@ test('wake briefing sends once per compaction window, survives reload, and deliv
 	await restored.call(alpha, 'bot_backup', recover)
 	expect(await restored.wake(alpha, 12)).toContain('You are Editor')
 }, 15000)
+
+test('a bot strips its label from helper jobs and archives only finished jobs that changed nothing', async () => {
+	setSystemTime(new Date('2026-06-10T12:00:00Z'))
+	const job = (n: number) => `T-4000000${n}-4444-4444-8444-444444444444` as ThreadID
+	const start = Date.now()
+	const ago = (days: number) => new Date(start - days * 86_400_000).toISOString()
+	const tool = (name: string, input: Record<string, unknown>) => ({ role: 'assistant', content: [{ type: 'tool_use', name, input }] })
+	const reads = [tool('shell_command', { command: 'git -C repo merge-base --is-ancestor a b; git log | head > /tmp/x' }), tool('create_file', { path: '/tmp/scratch.py' })]
+	const jobs: Record<ThreadID, { days: number; state: string; messages: unknown[] }> = {
+		[job(1)]: { days: 4, state: 'idle', messages: reads },
+		[job(2)]: { days: 4, state: 'idle', messages: [...reads, tool('shell_command', { command: 'cd ~/Work/site && git commit -qm draft' })] },
+		[job(3)]: { days: 4, state: 'idle', messages: [tool('edit_file', { path: '/home/me/Work/site/index.html' })] },
+		[job(4)]: { days: 4, state: 'running', messages: reads },
+		[job(5)]: { days: 2.9, state: 'idle', messages: reads },
+		[job(6)]: { days: 4, state: 'idle', messages: reads },
+		[job(7)]: { days: 4, state: 'idle', messages: reads },
+		[job(8)]: { days: 4, state: 'idle', messages: reads },
+	}
+	const bin = scratch()
+	for (const [id, { messages }] of Object.entries(jobs)) writeFileSync(join(bin, `${id}.json`), JSON.stringify({ messages }))
+	writeFileSync(join(bin, 'amp'), `#!/bin/sh\ncat "${bin}/$3.json"\n`, { mode: 0o755 })
+	process.env.PATH = `${bin}:${env.PATH}`
+	const h = await host()
+	await h.call(alpha, 'bot_profile', profile)
+	for (const [id, { state }] of Object.entries(jobs)) h.states.set(id, state)
+	h.states.set(alpha, 'idle')
+	const task = JSON.parse(String(await h.call(alpha, 'bot_task', { action: 'create', body: 'Draft' })))
+	await h.call(alpha, 'bot_task', { action: 'update', key: task.task.key, version: 1, worker: job(6) })
+	const labelled = new Set<string>([job(1), job(4), job(8)])
+	const archived: string[] = []
+	h.connector.set('amp.find_thread', ({ query }) => {
+		expect(String(query)).toStartWith(`parent:${alpha} `)
+		const ids = String(query).includes('label:bot') ? [...labelled] : Object.keys(jobs).filter(id => !archived.includes(id))
+		// The owner nested job 8 under the bot himself, so it has no thread origin.
+		return { threads: ids.map(id => ({ id, updatedAt: ago(jobs[id as ThreadID].days), ...(id === job(8) ? {} : { origin: { kind: 'thread', sourceThreadID: alpha } }) })) }
+	})
+	const calls: Record<string, unknown>[] = []
+	let refused = 0
+	h.connector.set('amp.update_thread', args => {
+		calls.push(args)
+		if (args.labels) labelled.delete(String(args.thread))
+		if (args.archived && args.thread === job(7) && !refused++) throw new Error('Not archived: cannot verify Git changes.')
+		if (args.archived) archived.push(String(args.thread))
+		return {}
+	})
+	await h.finish(alpha, 1)
+	expect(calls.filter(c => c.labels)).toEqual([job(1), job(4)].map(thread => ({ thread, labels: { remove: ['bot'] } })))
+	expect(archived).toEqual([job(1)])
+	expect(refused).toBe(1)
+	expect(h.sent.at(-1)).toContain(`(${job(7)}): Not archived: cannot verify Git changes.`)
+	expect(h.sent.filter(m => m.includes('refused to archive'))).toHaveLength(1)
+	expect(calls.some(c => c.stop_running_turn)).toBe(false)
+	const tries = calls.filter(c => c.archived).length
+
+	setSystemTime(new Date(Date.now() + 7_200_000))
+	labelled.add(job(5))
+	await h.finish(alpha, 2)
+	expect(calls.at(-1)).toEqual({ thread: job(5), labels: { remove: ['bot'] } })
+	expect(calls.filter(c => c.archived).length).toBe(tries)
+	expect(h.sent.filter(m => m.includes('refused to archive'))).toHaveLength(1)
+
+	setSystemTime(new Date(Date.now() + 3 * 86_400_000))
+	await h.finish(alpha, 3)
+	expect(archived).toEqual([job(1), job(5), job(7)])
+
+	process.env.AMP_BOT_JOB_ARCHIVE_DAYS = '0'
+	const off = await host()
+	await off.call(alpha, 'bot_profile', profile)
+	off.states.set(alpha, 'idle')
+	off.states.set(job(1), 'idle')
+	off.connector.set('amp.find_thread', ({ query }) => ({ threads: String(query).includes('label:bot') ? [] : [{ id: job(1), updatedAt: ago(30), origin: { kind: 'thread', sourceThreadID: alpha } }] }))
+	off.connector.set('amp.update_thread', () => { throw new Error('Unexpected archive') })
+	await off.finish(alpha, 1)
+})
