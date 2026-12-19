@@ -430,6 +430,8 @@ body.managing main header { visibility: hidden; }
 #reply .round { width: 26px; height: 26px; background: none; }
 #composer:has(#reply:not([hidden]), #heard:not([hidden])) { flex-wrap: wrap; }
 #heard { flex-basis: 100%; padding: 6px 4px 0 12px; color: var(--danger); font-size: 13px; }
+#heard.busy { color: var(--muted); }
+#composer.transcribing #dictate { opacity: 0.5; pointer-events: none; }
 
 /* Connect apps (Ctrl+Shift+M): Grok Bot's 900×700 plugin catalog, measured from a Grok Bot capture. */
 #apps { position: fixed; inset: 0; z-index: 9; background: var(--scrim); display: grid; place-items: center; }

@@ -31,6 +31,8 @@ const release = Bun.spawnSync(['git', 'rev-parse', '--short', 'HEAD'], { cwd: im
 let updateCheck: Promise<string | null> | undefined
 let nextCheck = 0
 const allowedLogin = process.env.PUCKBOT_ALLOWED_LOGIN ?? ''
+// A whisper.cpp server on this computer, which turns dictation into text in whatever language you speak.
+const whisper = process.env.PUCKBOT_WHISPER_URL?.replace(/\/$/, '') ?? ''
 // How often to read each bot's state, to pick up messages sent from Amp or by routines.
 const pollMs = Number(process.env.PUCKBOT_POLL_MS ?? 3000)
 const historyLimit = 200
@@ -384,6 +386,24 @@ async function pollDesk() {
 	setTimeout(pollDesk, pollMs)
 }
 if (desk) void pollDesk()
+
+// Dictation: 16 kHz mono WAV from the page, at most about five minutes, to whisper.cpp. Whisper
+// detects the language itself, so the audio never leaves this computer and no language is set.
+async function transcribe(req: Request) {
+	if (!whisper) return new Response('dictation runs in the browser', { status: 404 })
+	if (req.headers.get('content-type') !== 'audio/wav') return new Response('send audio/wav', { status: 415 })
+	const audio = await req.arrayBuffer()
+	if (audio.byteLength > 10_000_000) return new Response('too long', { status: 413 })
+	const form = new FormData()
+	form.append('file', new Blob([audio], { type: 'audio/wav' }), 'dictation.wav')
+	form.append('language', 'auto')
+	form.append('response_format', 'json')
+	form.append('temperature', '0')
+	const response = await fetch(`${whisper}/inference`, { method: 'POST', body: form, signal: AbortSignal.timeout(120_000) }).catch(() => null)
+	if (!response?.ok) return new Response('transcription failed', { status: 502 })
+	const { text } = (await response.json().catch(() => ({}))) as { text?: unknown }
+	return Response.json({ text: String(text ?? '').replace(/\s+/g, ' ').trim() })
+}
 // Decisions in flight, so a double tap or a second device can't send the same one twice at once.
 const deciding = new Set<string>()
 
@@ -593,7 +613,8 @@ Bun.serve({
 				return new Response('GitHub unavailable', { status: 503 })
 			}
 		}
-		if (!botId) return Response.json([...channels.values()].map(channel => channel.summary()), { headers: { 'x-puckbot-release': release, 'x-puckbot-version': version } })
+		if (!botId) return Response.json([...channels.values()].map(channel => channel.summary()), { headers: { 'x-puckbot-release': release, 'x-puckbot-version': version, 'x-puckbot-dictation': whisper ? 'whisper' : 'browser' } })
+		if (botId === 'transcribe' && req.method === 'POST') return transcribe(req)
 		if (botId === 'usage' && req.method === 'GET') {
 			await readUsage(url.searchParams.has('fresh') ? 30_000 : 10 * 60_000)
 			return Response.json(usageRead)

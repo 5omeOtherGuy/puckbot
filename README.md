@@ -100,7 +100,7 @@ See the [tool reference](docs/plugin.md), the [bot guide](bots/README.md) and [h
 - **One message at a time per bot.** PuckBot queues the rest. A message you send from Amp while PuckBot is waiting on the same bot can mix the two answers.
 - **No phone app.** The layout fits narrow screens. Your phone's `localhost` doesn't reach your computer. For optional private network access, see the [server notes](app/server/README.md).
 - Voice chat, attachments and Share are disabled. Vault is a placeholder in Settings.
-- **Dictation uses your browser's speech service.** Chrome sends the audio to Google to turn it into text. Firefox has no speech service, so it hides the microphone button.
+- **Dictation in any language needs a local Whisper server.** Without one, dictation uses your browser's speech service, which hears only the language set in Settings › General, and Chrome sends the audio to Google. Firefox has no speech service, so it hides the microphone button. See [Dictation](app/server/README.md#dictation).
 - **Not included in this release:** the host coordinator that delivers email, Slack, GitHub and webhook events to bots, its owner desk for approving drafts, and handoffs to isolated guest machines. The plugin tools for those (`bot_connect`, Slack and mailbox routines, `timer: true`) report that no coordinator is connected.
 - Memory is a list of short notes, ranked by word matches. A bot sees its eight most recent notes at the start of a turn and searches for older ones. It does not summarize or reorganize what it knows over time.
 - Bot avatars load from Amp's public image server at runtime. They are not part of this repository.
