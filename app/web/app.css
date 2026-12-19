@@ -411,7 +411,8 @@ body.managing main header { visibility: hidden; }
 #reply span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #reply svg { width: 16px; height: 16px; flex: none; }
 #reply .round { width: 26px; height: 26px; background: none; }
-#composer:has(#reply:not([hidden])) { flex-wrap: wrap; }
+#composer:has(#reply:not([hidden]), #heard:not([hidden])) { flex-wrap: wrap; }
+#heard { flex-basis: 100%; padding: 6px 4px 0 12px; color: var(--danger); font-size: 13px; }
 
 /* Connect apps (Ctrl+Shift+M): Grok Bot's 900×700 plugin catalog, measured from a Grok Bot capture. */
 #apps { position: fixed; inset: 0; z-index: 9; background: var(--scrim); display: grid; place-items: center; }

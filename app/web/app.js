@@ -1557,6 +1557,12 @@ $('input').onkeydown = e => {
 // which in Chrome sends the audio to Google, so the button says where the audio goes.
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition
 let hearing = null, held = false
+const HEARD = {
+	'audio-capture': 'No microphone found. Please connect a microphone and try again.',
+	'not-allowed': "Microphone access is blocked. Allow it in your browser's site settings and try again.",
+	'service-not-allowed': "Your browser's speech service is turned off. Turn it on and try again.",
+	network: "Your browser's speech service can't be reached. Try again later.",
+}
 function dictate(on) {
 	if (!on || hearing) return void hearing?.stop()
 	const input = $('input')
@@ -1566,10 +1572,15 @@ function dictate(on) {
 		input.value = before + [...e.results].map(r => r[0].transcript).join('').trimStart()
 		input.oninput()
 	}
-	hearing.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') input.placeholder = 'Dictation needs microphone access' }
+	// Like Grok Bot, a failed start shows one red line above the message box until the next try.
+	hearing.onerror = e => {
+		const why = HEARD[e.error]
+		if (why) Object.assign($('heard'), { hidden: false, textContent: why })
+	}
 	hearing.onend = () => { hearing = null; held = false; $('composer').classList.remove('listening') }
-	hearing.start()
+	$('heard').hidden = true
 	$('composer').classList.add('listening')
+	hearing.start()
 	input.focus()
 }
 if (Speech) {
