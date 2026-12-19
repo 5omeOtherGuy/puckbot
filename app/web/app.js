@@ -1561,7 +1561,7 @@ function renderSettings() {
 				toggle(['Send message with', ...keys('Ctrl', 'Enter')], settings.ctrlEnter, v => { settings.ctrlEnter = v; save(); renderSettings() }, 'Send message with Ctrl+Enter'),
 				select_('Microphone', '', [['', 'System default']], () => {}, { disabled: true }),
 				// The speech service hears one language at a time, so dictation needs to be told which.
-				state.dictation === 'whisper' ? null : select_('Dictation language', settings.dictation, DICTATION, v => { settings.dictation = v; save() },
+				state.dictation === 'server' ? null : select_('Dictation language', settings.dictation, DICTATION, v => { settings.dictation = v; save() },
 					{ disabled: !canDictate(), sub: 'Dictation understands only this language' })),
 			el('h5', { textContent: 'Updates' }),
 			updates(),
@@ -1796,12 +1796,12 @@ $('input').onkeydown = e => {
 	const ctrl = e.ctrlKey || e.metaKey
 	if (settings.ctrlEnter ? ctrl : !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit() }
 }
-// Dictate types what you say into the message box. With a whisper.cpp server next to PuckBot
-// (state.dictation 'whisper'), the page records and the server turns it into text in whatever
+// Dictate types what you say into the message box. When the server has an OpenAI key
+// (state.dictation 'server'), the page records and the server turns it into text in whatever
 // languages you speak, as Grok Bot does. Without one, the browser's speech recognition hears one
 // language, and in Chrome sends the audio to Google, so the button says where the audio goes.
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition
-const canDictate = () => state.dictation === 'whisper' ? Boolean(window.MediaRecorder && navigator.mediaDevices?.getUserMedia) : Boolean(Speech)
+const canDictate = () => state.dictation === 'server' ? Boolean(window.MediaRecorder && navigator.mediaDevices?.getUserMedia) : Boolean(Speech)
 let hearing = null, held = false
 const HEARD = {
 	'audio-capture': 'No microphone found. Please connect a microphone and try again.',
@@ -1824,7 +1824,7 @@ function dictate(on) {
 	heard(null)
 	$('composer').classList.add('listening')
 	$('input').focus()
-	if (state.dictation === 'whisper') return record()
+	if (state.dictation === 'server') return record()
 	const input = $('input')
 	const before = input.value && !/\s$/.test(input.value) ? `${input.value} ` : input.value
 	hearing = Object.assign(new Speech(), { continuous: true, interimResults: true, lang: settings.dictation || navigator.language })
@@ -1836,10 +1836,10 @@ function dictate(on) {
 	hearing.onend = () => { hearing = null; held = false; $('composer').classList.remove('listening') }
 	hearing.start()
 }
-// Records until you stop, then sends the recording to the server as 16 kHz mono WAV, the format
-// whisper.cpp reads, and types the text it returns.
+// Records until you stop, then sends the recording to the server as the browser made it and
+// types the text it returns. Taps shorter than half a second send nothing.
 function record() {
-	let recorder, stopped = false
+	let recorder, stopped = false, started = 0
 	const done = () => { hearing = null; held = false; $('composer').classList.remove('listening', 'transcribing') }
 	hearing = { stop: () => { stopped = true; if (recorder?.state === 'recording') recorder.stop() } }
 	navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
@@ -1848,48 +1848,27 @@ function record() {
 		recorder.ondataavailable = e => chunks.push(e.data)
 		recorder.onstop = async () => {
 			stream.getTracks().forEach(track => track.stop())
+			if (Date.now() - started < 500) return done()
 			$('composer').classList.replace('listening', 'transcribing')
 			heard('Turning your speech into text', true)
 			try {
-				const wav = await toWav(new Blob(chunks, { type: recorder.mimeType }))
-				if (wav) {
-					const response = await fetch('/api/transcribe', { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-puckbot': '1' }, body: wav })
-					if (!response.ok) throw new Error(`transcribe ${response.status}`)
-					typeIn((await response.json()).text)
-				}
+				const type = recorder.mimeType.split(';')[0]
+				const response = await fetch('/api/transcribe', { method: 'POST', headers: { 'content-type': type, 'x-puckbot': '1' }, body: new Blob(chunks, { type }) })
+				if (!response.ok) throw new Error(`transcribe ${response.status}`)
+				typeIn((await response.json()).text)
 				heard(null)
 			} catch { heard(HEARD.failed) }
 			done()
 		}
 		recorder.start()
+		started = Date.now()
 		if (stopped) recorder.stop()
 	}, error => { heard(HEARD[error?.name === 'NotAllowedError' ? 'not-allowed' : 'audio-capture']); done() })
 }
-// Silence and taps shorter than a third of a second send nothing: Whisper tends to invent a
-// sentence for silence.
-async function toWav(blob) {
-	const context = new AudioContext()
-	const decoded = await context.decodeAudioData(await blob.arrayBuffer()).finally(() => context.close())
-	if (decoded.duration < 0.3) return null
-	const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000)
-	const source = Object.assign(offline.createBufferSource(), { buffer: decoded })
-	source.connect(offline.destination)
-	source.start()
-	const samples = (await offline.startRendering()).getChannelData(0)
-	if (Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length) < 0.003) return null
-	const view = new DataView(new ArrayBuffer(44 + samples.length * 2))
-	const text = (at, value) => [...value].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
-	text(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); text(8, 'WAVEfmt ')
-	view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true)
-	view.setUint32(24, 16000, true); view.setUint32(28, 32000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true)
-	text(36, 'data'); view.setUint32(40, samples.length * 2, true)
-	samples.forEach((x, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 0x7fff, true))
-	return view.buffer
-}
 // The server says which kind of dictation it has, so the button shows once the bot list loads.
 function showDictate() {
-	Object.assign($('dictate'), { hidden: !canDictate(), title: state.dictation === 'whisper'
-		? 'Dictate in any language. Your PuckBot computer turns the audio into text'
+	Object.assign($('dictate'), { hidden: !canDictate(), title: state.dictation === 'server'
+		? 'Dictate in any language. OpenAI turns the audio into text'
 		: "Dictate. Your browser's speech service hears the audio" })
 }
 $('dictate').onclick = () => dictate(!hearing)

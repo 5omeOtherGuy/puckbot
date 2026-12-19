@@ -31,8 +31,11 @@ const release = Bun.spawnSync(['git', 'rev-parse', '--short', 'HEAD'], { cwd: im
 let updateCheck: Promise<string | null> | undefined
 let nextCheck = 0
 const allowedLogin = process.env.PUCKBOT_ALLOWED_LOGIN ?? ''
-// A whisper.cpp server on this computer, which turns dictation into text in whatever language you speak.
-const whisper = process.env.PUCKBOT_WHISPER_URL?.replace(/\/$/, '') ?? ''
+// OpenAI's transcription turns dictation into text in whatever languages you speak. The key stays here.
+const openaiKey = process.env.OPENAI_API_KEY ?? ''
+const openaiBase = (process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1').replace(/\/$/, '')
+// Optional hint such as "de,en": the languages you dictate in, which helps when you switch mid-recording.
+const dictationLanguages = (process.env.PUCKBOT_DICTATION_LANGUAGES ?? '').split(',').map(l => l.trim()).filter(Boolean)
 // How often to read each bot's state, to pick up messages sent from Amp or by routines.
 const pollMs = Number(process.env.PUCKBOT_POLL_MS ?? 3000)
 const historyLimit = 200
@@ -387,20 +390,26 @@ async function pollDesk() {
 }
 if (desk) void pollDesk()
 
-// Dictation: 16 kHz mono WAV from the page, at most about five minutes, to whisper.cpp. Whisper
-// detects the language itself, so the audio never leaves this computer and no language is set.
+// Dictation: the page's recording as the browser made it (WebM on Chrome, MP4 on Safari), up to
+// OpenAI's 25 MB, to gpt-transcribe, which detects the language itself. The prompt asks for the
+// message without filler words, since you dictate to send it.
+const AUDIO: Record<string, string> = { 'audio/webm': 'webm', 'audio/mp4': 'mp4', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/mpeg': 'mp3' }
 async function transcribe(req: Request) {
-	if (!whisper) return new Response('dictation runs in the browser', { status: 404 })
-	if (req.headers.get('content-type') !== 'audio/wav') return new Response('send audio/wav', { status: 415 })
+	if (!openaiKey) return new Response('dictation runs in the browser', { status: 404 })
+	const extension = AUDIO[req.headers.get('content-type')?.split(';')[0].trim() ?? '']
+	if (!extension) return new Response('send webm, mp4, ogg, wav or mp3 audio', { status: 415 })
 	const audio = await req.arrayBuffer()
-	if (audio.byteLength > 10_000_000) return new Response('too long', { status: 413 })
+	if (audio.byteLength > 25_000_000) return new Response('too long', { status: 413 })
 	const form = new FormData()
-	form.append('file', new Blob([audio], { type: 'audio/wav' }), 'dictation.wav')
-	form.append('language', 'auto')
-	form.append('response_format', 'json')
-	form.append('temperature', '0')
-	const response = await fetch(`${whisper}/inference`, { method: 'POST', body: form, signal: AbortSignal.timeout(120_000) }).catch(() => null)
-	if (!response?.ok) return new Response('transcription failed', { status: 502 })
+	form.append('file', new Blob([audio]), `dictation.${extension}`)
+	form.append('model', 'gpt-transcribe')
+	form.append('prompt', 'A chat message dictated to an assistant. Write it as clean text with punctuation, without filler words such as um, uh, äh or ähm.')
+	for (const language of dictationLanguages) form.append('languages[]', language)
+	const response = await fetch(`${openaiBase}/audio/transcriptions`, { method: 'POST', headers: { authorization: `Bearer ${openaiKey}` }, body: form, signal: AbortSignal.timeout(120_000) }).catch(() => null)
+	if (!response?.ok) {
+		console.error(`dictation failed: OpenAI answered ${response?.status ?? 'nothing'}`)
+		return new Response('transcription failed', { status: 502 })
+	}
 	const { text } = (await response.json().catch(() => ({}))) as { text?: unknown }
 	return Response.json({ text: String(text ?? '').replace(/\s+/g, ' ').trim() })
 }
@@ -613,7 +622,7 @@ Bun.serve({
 				return new Response('GitHub unavailable', { status: 503 })
 			}
 		}
-		if (!botId) return Response.json([...channels.values()].map(channel => channel.summary()), { headers: { 'x-puckbot-release': release, 'x-puckbot-version': version, 'x-puckbot-dictation': whisper ? 'whisper' : 'browser' } })
+		if (!botId) return Response.json([...channels.values()].map(channel => channel.summary()), { headers: { 'x-puckbot-release': release, 'x-puckbot-version': version, 'x-puckbot-dictation': openaiKey ? 'server' : 'browser' } })
 		if (botId === 'transcribe' && req.method === 'POST') return transcribe(req)
 		if (botId === 'usage' && req.method === 'GET') {
 			await readUsage(url.searchParams.has('fresh') ? 30_000 : 10 * 60_000)
