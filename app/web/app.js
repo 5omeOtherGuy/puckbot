@@ -234,7 +234,8 @@ function actions(li, b, m, key) {
 		el('button', { ariaLabel: 'More', title: 'More', onclick: e => {
 			e.stopPropagation()
 			const box = e.currentTarget.getBoundingClientRect()
-			place(showItems([['Copy', 'M8 8h12v12H8zM4 16V4h12', () => navigator.clipboard?.writeText(m.text)]]), box.left, box.bottom + 6)
+			place(showItems([['Copy', 'M8 8h12v12H8zM4 16V4h12', () => navigator.clipboard?.writeText(m.text)],
+				...(m.id ? [['Copy request ID', 'M8 8h12v12H8zM4 16V4h12', () => navigator.clipboard?.writeText(m.id)]] : [])]), box.left, box.bottom + 6)
 		} },
 			svg('M5 12h.01M12 12h.01M19 12h.01'))))
 	if (reaction) {
@@ -1068,9 +1069,9 @@ function accountMenu(event) {
 		['Get the iOS App', 'M8 3h8v18H8zM11 18h2', null],
 		['Changelog', 'M6 4h12v16H6zM9 8h6M9 12h6M9 16h4', () => window.open(changelog, '_blank', 'noopener,noreferrer')],
 		['Support', 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', [
-			['Help center', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17h.01', null],
+			['Help center', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17h.01', () => window.open(`${project}#readme`, '_blank', 'noopener,noreferrer')],
 			['Keyboard shortcuts', ICONS.keys, openShortcuts],
-			['Send feedback', 'M4 6h16v12H4zM4 7l8 6 8-6', null],
+			['Send feedback', 'M4 6h16v12H4zM4 7l8 6 8-6', () => window.open(`${project}/issues/new`, '_blank', 'noopener,noreferrer')],
 			['About', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01', () => openSettings('General')],
 		]],
 		['Settings', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4', () => openSettings('General')],
