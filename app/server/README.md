@@ -52,7 +52,9 @@ This replaces the Host check with a check of the `Tailscale-User-Login` header. 
 | `POST /api/<bot>/messages` | Queues `{ id, text }` for the bot |
 | `GET /api/<bot>/details` | Profile (with its description and account names), memory count, linked bots, tasks, library and routines from the bot's backup, plus its orb `size` |
 | `POST /api/<bot>/puck` | Saves the bot's avatar |
-| `POST /api/<bot>/prefs` | Saves `{ hidden }` or `{ react: { key, emoji } }` in `$PUCKBOT_STATE/prefs.json`. The bots never see these |
+| `POST /api/<bot>/prefs` | Saves `{ hidden }`, `{ pinned }`, `{ section }` (a section ID, or empty for Unassigned) or `{ react: { key, emoji } }` in `$PUCKBOT_STATE/prefs.json`. The bots never see these |
+| `GET /api/sections` | The sidebar's sections in order, as `[{ id, name }]`; the entry with an empty ID marks where Unassigned sits |
+| `POST /api/sections` | Replaces the list with `{ sections }`, kept in `$PUCKBOT_STATE/sections.json`. Bots in a removed section go back to Unassigned |
 | `POST /api/<bot>/profile` | Queues a bot turn that sets `{ name, title, zone, publicDescription }` with `bot_profile` |
 | `POST /api/<bot>/routine` | Queues a bot turn that pauses or resumes `{ id, enabled }` with `bot_routine`. Only routines the backup lists are accepted |
 

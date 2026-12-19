@@ -67,27 +67,142 @@ function md(source) {
 	return node
 }
 
-function renderSidebar() {
+// Sidebar sections from the server, in order; the entry with an empty ID is Unassigned. Which
+// sections are collapsed belongs to this device. naming: the section whose name is being edited.
+let sections = []
+let savingSections = 0
+const collapsed = new Set(JSON.parse(localStorage.puckbotCollapsed || '[]'))
+// redrawing: the sidebar is being rebuilt, which moves the name field and blurs it without the user leaving it.
+let namer, dragging, redrawing = false
+const ICON_FOLDER = 'M4 6h6l2 2h8v10H4z'
+const ICON_NEW_SECTION = 'M4 6h6l2 2h8v4M4 6v12h9M18 14v6M15 17h6'
+const ICON_PIN = 'M12 17v5M8 3h8l-1 6 3 4H6l3-4z'
+// The sidebar's order: home, pinned bots in the order they were pinned, then each section's bots.
+function layout() {
 	const home = bot(HOME) ?? bots[0]
+	const shown = bots.filter(b => b !== home && !b.hidden)
+	const pinned = shown.filter(b => b.pinned).sort((a, c) => a.pinned - c.pinned)
+	const listed = shown.filter(b => !b.pinned)
+	return { home, pinned, listed, groups: sections.map(s => ({ s, bots: listed.filter(b => (b.section ?? '') === s.id) })) }
+}
+function renderSidebar() {
+	const { home, pinned, listed, groups } = layout()
 	$('home').hidden = !home
 	if (!home) return void $('roster').replaceChildren()
-	$('home').replaceChildren(puck(home), home.name)
+	$('home').replaceChildren(puck(home), el('span', { textContent: home.name }))
 	$('home').toggleAttribute('aria-current', state.open === home.id)
 	$('home').onclick = () => select(home.id)
 	$('home').oncontextmenu = e => menu(e, home)
-	const row = b => {
-		const button = el('button', { className: 'row', title: b.name, onclick: () => select(b.id), oncontextmenu: e => menu(e, b) },
-			puck(b), el('div', {}, el('b', { textContent: b.name }), el('span', { textContent: b.preview.split('\n')[0].replace(/[*`#]/g, '') })),
-			(unread(b) || b.cards) && state.open !== b.id ? el('i', { className: 'dot', ariaLabel: b.cards ? 'Needs your decision' : 'Unread' }) : null)
+	const dot = b => (unread(b) || b.cards) && state.open !== b.id ? el('i', { className: 'dot', ariaLabel: b.cards ? 'Needs your decision' : 'Unread' }) : null
+	// Pinned bots sit beside home as large Pucks; hovering one shows its name and latest message.
+	$('top').replaceChildren($('home'), ...pinned.map(b => {
+		const tile = el('button', { className: 'home', onclick: () => { $('peek').hidden = true; select(b.id) }, oncontextmenu: e => menu(e, b) }, puck(b), el('span', { textContent: b.name }), dot(b))
+		tile.toggleAttribute('aria-current', state.open === b.id)
+		tile.onmouseenter = () => {
+			const box = tile.getBoundingClientRect()
+			$('peek').replaceChildren(el('b', {}, puck(b, 'mini'), b.name), el('span', { textContent: b.preview.split('\n')[0].replace(/[*`#]/g, '') }))
+			Object.assign($('peek').style, { left: `${box.right + 8}px`, top: `${box.top + 8}px` })
+			$('peek').hidden = false
+		}
+		tile.onmouseleave = () => { $('peek').hidden = true }
+		return tile
+	}))
+	// With sections, bots can be dragged onto a section's header, rows or empty placeholder.
+	const drop = id => ({
+		ondragover: e => { if (dragging) { e.preventDefault(); e.currentTarget.classList.add('drop') } },
+		ondragleave: e => e.currentTarget.classList.remove('drop'),
+		ondrop: e => { e.preventDefault(); e.currentTarget.classList.remove('drop'); const b = bot(dragging); dragging = undefined; if (b && b.section !== id) setPref(b, { section: id }) },
+	})
+	const row = (b, id) => {
+		const button = el('button', { className: 'row', title: b.name, onclick: () => select(b.id), oncontextmenu: e => menu(e, b),
+			draggable: id !== undefined, ondragstart: e => { dragging = b.id; e.dataTransfer.setData('text/plain', b.name) }, ondragend: () => { dragging = undefined } },
+			puck(b), el('div', {}, el('b', { textContent: b.name }), el('span', { textContent: b.preview.split('\n')[0].replace(/[*`#]/g, '') })), dot(b))
 		button.toggleAttribute('aria-current', state.open === b.id)
-		return el('li', {}, button)
+		return el('li', id === undefined ? {} : drop(id), button)
 	}
-	const others = bots.filter(b => b !== home)
-	const hidden = others.filter(b => b.hidden)
+	const typing = namer && document.activeElement === namer
+	redrawing = true
+	const head = s => {
+		if (s.id && state.naming === s.id) {
+			if (namer?.dataset.id !== s.id) {
+				namer = el('input', { className: 'section-name', value: s.name, maxLength: 40, ariaLabel: 'Section name',
+					onkeydown: e => { if (e.key === 'Enter') nameSection(s.id, e.target.value); else if (e.key === 'Escape') { e.stopPropagation(); nameSection(s.id) } },
+					onblur: e => { if (!redrawing) nameSection(s.id, e.target.value) } })
+				namer.dataset.id = s.id
+				requestAnimationFrame(() => { namer?.focus(); namer?.select() })
+			}
+			return el('li', {}, namer)
+		}
+		const open = !collapsed.has(s.id)
+		return el('li', drop(s.id), el('button', {
+			className: 'section-head', ariaExpanded: String(open), oncontextmenu: e => sectionMenu(e, s),
+			onclick: () => { open ? collapsed.add(s.id) : collapsed.delete(s.id); localStorage.puckbotCollapsed = JSON.stringify([...collapsed]); renderSidebar() },
+		}, el('span', { textContent: s.id ? s.name : 'Unassigned' }), svg(open ? 'm6 9 6 6 6-6' : 'm9 6 6 6-6 6')))
+	}
+	const list = sections.length ? groups.flatMap(({ s, bots: mine }) => [head(s),
+		...(collapsed.has(s.id) ? [] : mine.length ? mine.map(b => row(b, s.id)) : s.id ? [el('li', { className: 'empty', textContent: 'Drag Bots here', ...drop(s.id) })] : [])])
+		: listed.map(b => row(b))
+	const hidden = bots.filter(b => b !== home && b.hidden)
 	// Hidden Bots: a header with the count that opens the list, as in Grok Bot.
-	const head = el('button', { className: 'hidden-head', ariaExpanded: String(state.showHidden), onclick: () => { state.showHidden = !state.showHidden; renderSidebar() } },
+	const hiddenHead = el('button', { className: 'hidden-head', ariaExpanded: String(state.showHidden), onclick: () => { state.showHidden = !state.showHidden; renderSidebar() } },
 		el('span', {}, 'Hidden Bots', state.showHidden ? svg('m6 9 6 6 6-6') : null), state.showHidden ? null : el('span', { textContent: String(hidden.length) }))
-	$('roster').replaceChildren(...others.filter(b => !b.hidden).map(row), el('li', {}, head), ...(state.showHidden ? hidden.map(row) : []))
+	$('roster').replaceChildren(...list, el('li', {}, hiddenHead), ...(state.showHidden ? hidden.map(b => row(b)) : []))
+	redrawing = false
+	$('roster').oncontextmenu = e => { if (e.target === $('roster')) { e.preventDefault(); showMenu([['Create section', ICON_NEW_SECTION, () => createSection(0)]], e.clientX, e.clientY) } }
+	if (typing) namer.focus()
+}
+async function saveSections(list) {
+	sections = list
+	savingSections++
+	renderSidebar()
+	const response = await fetch('/api/sections', { method: 'POST', headers: { 'content-type': 'application/json', 'x-puckbot': '1' }, body: JSON.stringify({ sections: list }) }).catch(() => null)
+	savingSections--
+	if (response?.ok) sections = await response.json()
+	for (const b of bots) if (!sections.some(s => s.id && s.id === b.section)) b.section = ''
+	renderSidebar()
+}
+// A new section starts as "New section" with its name selected, as in Grok Bot; b moves into it.
+async function createSection(index, b) {
+	const id = Math.random().toString(36).slice(2, 12)
+	const list = sections.length ? [...sections] : [{ id: '', name: '' }]
+	list.splice(index, 0, { id, name: 'New section' })
+	state.naming = id
+	if (b) b.section = id
+	await saveSections(list)
+	if (b) await setPref(b, { section: id })
+}
+// Without a name, the edit is cancelled and the section keeps its old one.
+function nameSection(id, name) {
+	if (state.naming !== id) return
+	state.naming = null
+	namer = undefined
+	const s = sections.find(x => x.id === id)
+	if (s && name?.trim() && name.trim() !== s.name) saveSections(sections.map(x => x === s ? { ...x, name: name.trim() } : x))
+	else renderSidebar()
+}
+function sectionMenu(event, s) {
+	event.preventDefault()
+	const i = sections.indexOf(s)
+	const move = by => { const list = [...sections]; list.splice(i + by, 0, ...list.splice(i, 1)); saveSections(list) }
+	showMenu([
+		...(s.id ? [['Rename', 'M4 20h4L19 9l-4-4L4 16z', () => { state.naming = s.id }]] : []),
+		['Move up', 'M12 19V5M6 11l6-6 6 6', i > 0 ? () => move(-1) : null],
+		['Move down', 'M12 5v14M6 13l6 6 6-6', i < sections.length - 1 ? () => move(1) : null], '-',
+		...(s.id ? [['Delete', 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', () => ask(`Delete “${s.name}”`, 'Its Bots move to Unassigned. No Bots are deleted.', 'Delete', () => {
+			collapsed.delete(s.id)
+			saveSections(sections.filter(x => x !== s))
+		}), 'danger'], '-'] : []),
+		['Create section', ICON_NEW_SECTION, () => createSection(i + 1)],
+	], event.clientX, event.clientY)
+}
+// Grok Bot's small confirmation: a title, what happens, Cancel and a red action.
+function ask(title, text, label, run) {
+	const close = () => { $('ask').hidden = true }
+	$('ask').firstElementChild.replaceChildren(el('h2', { textContent: title }), el('p', { textContent: text }),
+		el('div', {}, el('button', { className: 'pill-button', textContent: 'Cancel', onclick: close }), el('button', { className: 'pill-button danger', textContent: label, onclick: () => { close(); run() } })))
+	$('ask').onclick = e => { if (e.target === $('ask')) close() }
+	$('ask').hidden = false
+	$('ask').querySelector('.danger').focus()
 }
 
 // The thread's name for "Message from" lines, with a Puck when it is one of the bots.
@@ -731,7 +846,10 @@ function svg(d) {
 function render() { renderSidebar(); renderChat(); renderDetails(); renderManage() }
 
 // The bots in sidebar order: home first, then the visible rows. Ctrl+1–9 and Alt+↑/↓ follow it.
-const order = () => { const home = bot(HOME) ?? bots[0]; return [home, ...bots.filter(b => b !== home && !b.hidden)].filter(Boolean) }
+const order = () => {
+	const { home, pinned, listed, groups } = layout()
+	return [home, ...pinned, ...(sections.length ? groups.flatMap(g => collapsed.has(g.s.id) ? [] : g.bots) : listed)].filter(Boolean)
+}
 function select(id, how = 'go') {
 	// Back and forward (Ctrl+[ and Ctrl+]) step through the bots opened before, like a browser.
 	if (id !== state.open && how === 'go') { state.back.push(state.open); state.forward = [] }
@@ -843,9 +961,10 @@ async function send(text) {
 
 // Sidebar: names, previews and unread dots for every bot.
 async function refreshBots() {
-	const response = await fetch('/api/')
+	const [response, saved] = await Promise.all([fetch('/api/'), fetch('/api/sections').catch(() => null)])
 	state.release = response.headers.get('x-puckbot-version') ?? ''
 	const list = await response.json()
+	if (saved?.ok && !savingSections) sections = await saved.json()
 	for (const b of list) {
 		const known = bot(b.id)
 		if (known) Object.assign(known, b)
@@ -880,10 +999,18 @@ function menu(event, b) {
 	event.preventDefault()
 	const home = b.id === (bot(HOME) ?? bots[0])?.id
 	const items = [
-		...(b.hidden ? [] : [['Pin', 'M12 17v5M8 3h8l-1 6 3 4H6l3-4z', null], ['Move to new section', 'M4 6h6l2 2h8v10H4z', null]]),
+		// Pinned bots have no Move to, as in Grok Bot; home can't be pinned.
+		...(b.hidden ? [] : b.pinned ? [['Unpin', ICON_PIN, () => setPref(b, { pinned: false })]] : [
+			['Pin', ICON_PIN, home ? null : () => setPref(b, { pinned: true })],
+			home ? ['Move to new section', ICON_NEW_SECTION, null]
+				: !sections.length ? ['Move to new section', ICON_NEW_SECTION, () => createSection(0, b)]
+				: ['Move to', ICON_FOLDER, [
+					...sections.map(s => [s.id ? s.name : 'Unassigned', b.section === s.id ? 'm5 12 5 5 9-10' : ICON_FOLDER, () => { if (b.section !== s.id) setPref(b, { section: s.id }) }]),
+					'-', ['Create section', ICON_NEW_SECTION, () => createSection(0, b)]]],
+		]),
 		[unread(b) ? 'Mark as read' : 'Mark as unread', 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4z', b.replies ? () => toggleUnread(b) : null],
 		['New window', 'M4 7h12v12H4zM8 3h12v12', () => open(`/?bot=${encodeURIComponent(b.id)}`, '_blank', 'noopener')], '-',
-		['Rename Bot', 'M4 20h4L19 9l-4-4L4 16z', () => rename(b)], '-',
+		...(b.pinned && !b.hidden ? [] : [['Rename Bot', 'M4 20h4L19 9l-4-4L4 16z', () => rename(b)], '-']),
 		['Copy conversation ID', 'M8 8h12v12H8zM4 16V4h12', () => navigator.clipboard?.writeText(b.thread)], '-',
 		b.hidden ? ['Show in sidebar', 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', () => setPref(b, { hidden: false })]
 			: ['Hide from sidebar', 'M3 3l18 18M10.6 6.1A9 9 0 0 1 21 12a10 10 0 0 1-2.3 3M6.6 6.6A10 10 0 0 0 3 12a9 9 0 0 0 11.4 5.9', home ? null : () => setPref(b, { hidden: true })],
@@ -894,13 +1021,30 @@ function menu(event, b) {
 
 // Items: '-' for a divider, ['sub', text] for a muted line, or [label, icon path, action, class].
 function showMenu(items, x, y, above = false) { place(showItems(items), x, y, above) }
+// An action that is itself a list of items opens a second menu beside the item, on hover or click.
+const menuNodes = items => items.map(item => item === '-' ? el('hr')
+	: item[0] === 'sub' ? el('span', { className: 'sub', textContent: item[1] })
+	: Array.isArray(item[2]) ? submenu(item)
+	: el('button', {
+		className: item[3] || '', role: 'menuitem', disabled: !item[2],
+		onclick: () => { closeMenu(); item[2](); render() },
+	}, svg(item[1]), item[0]))
+function submenu([label, icon, items]) {
+	const button = el('button', { className: 'more', role: 'menuitem', ariaHasPopup: 'menu' }, svg(icon), label, svg('m9 6 6 6-6 6'))
+	button.onclick = button.onmouseenter = e => {
+		e.stopPropagation()
+		if ($('menu').querySelector('.submenu')?.dataset.for === label) return
+		$('menu').querySelector('.submenu')?.remove()
+		const sub = el('div', { className: 'submenu', role: 'menu' }, ...menuNodes(items))
+		sub.dataset.for = label
+		sub.style.top = `${button.offsetTop - 6}px`
+		$('menu').append(sub)
+	}
+	return button
+}
 function showItems(items) {
-	$('menu').replaceChildren(...items.map(item => item === '-' ? el('hr')
-		: item[0] === 'sub' ? el('span', { className: 'sub', textContent: item[1] })
-		: el('button', {
-			className: item[3] || '', role: 'menuitem', disabled: !item[2],
-			onclick: () => { closeMenu(); item[2](); render() },
-		}, svg(item[1]), item[0])))
+	$('menu').replaceChildren(...menuNodes(items))
+	for (const item of $('menu').querySelectorAll(':scope > button:not(.more)')) item.onmouseenter = () => $('menu').querySelector('.submenu')?.remove()
 	$('menu').hidden = false
 	return $('menu')
 }
@@ -923,31 +1067,17 @@ function accountMenu(event) {
 		'-',
 		['Get the iOS App', 'M8 3h8v18H8zM11 18h2', null],
 		['Changelog', 'M6 4h12v16H6zM9 8h6M9 12h6M9 16h4', () => window.open(changelog, '_blank', 'noopener,noreferrer')],
-		['Support', 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', () => {}],
+		['Support', 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', [
+			['Help center', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17h.01', null],
+			['Keyboard shortcuts', ICONS.keys, openShortcuts],
+			['Send feedback', 'M4 6h16v12H4zM4 7l8 6 8-6', null],
+			['About', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01', () => openSettings('General')],
+		]],
 		['Settings', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4', () => openSettings('General')],
 		'-',
 		['Add account', 'M12 5v14M5 12h14', null],
 		['Sign out', 'M15 12H4M8 8l-4 4 4 4M14 4h6v16h-6', null],
 	])
-	// Support opens a second menu beside the first, on hover or click.
-	const support = [...menu.querySelectorAll('button')].find(b => b.textContent === 'Support')
-	support.classList.add('more')
-	support.append(svg('m9 6 6 6-6 6'))
-	const open = e => {
-		e?.stopPropagation()
-		if (menu.querySelector('.submenu')) return
-		const sub = el('div', { className: 'submenu', role: 'menu' }, ...[
-			['Help center', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17h.01', null],
-			['Keyboard shortcuts', ICONS.keys, openShortcuts],
-			['Send feedback', 'M4 6h16v12H4zM4 7l8 6 8-6', null],
-			['About', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01', () => openSettings('General')],
-		].map(([label, icon, run]) => el('button', { role: 'menuitem', disabled: !run, onclick: () => { closeMenu(); run() } }, svg(icon), label)))
-		sub.style.top = `${support.offsetTop - 6}px`
-		menu.append(sub)
-	}
-	support.onclick = open
-	support.onmouseenter = open
-	for (const item of menu.querySelectorAll(':scope > button:not(.more)')) item.onmouseenter = () => menu.querySelector('.submenu')?.remove()
 	place(menu, box.left, box.top, true)
 }
 
@@ -1375,6 +1505,7 @@ document.addEventListener('keydown', e => {
 		return
 	}
 	if (e.key === 'Escape' && !$('apps').hidden) closeApps()
+	else if (e.key === 'Escape' && !$('ask').hidden) $('ask').hidden = true
 	else if (e.key === 'Escape') { closeMenu(); closeSettings(); closeShortcuts(); closeAdd(); $('convo').hidden = true; if (state.manage && $('modal').hidden) closeManage() }
 	else if (ctrl && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') openAdd()
 	else if (ctrl && e.key === ',') openSettings()
