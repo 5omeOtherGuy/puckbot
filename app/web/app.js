@@ -39,8 +39,56 @@ const turning = new Map()
 const front = { x: 0, y: 0 }
 let aimFrame, touchReset
 
+// All the 263 × 320 portraits share a round body above the legs. Wrap the
+// artwork around it, shortening the far cheek without shrinking the silhouette.
+function drawTurn(ctx, img, turn) {
+	ctx.drawImage(img, 28, 0)
+	if (!turn) return
+	for (let y = 13; y < 237; y += 4) {
+		const radius = Math.round(Math.sqrt(114 ** 2 - (y + 2 - 125) ** 2))
+		const cheek = Math.min(86, Math.floor(radius * 0.84))
+		const shift = Math.round(turn * Math.min(39, radius * 0.39))
+		const left = -cheek + Math.round(shift * (turn > 0 ? 1 : 0.42))
+		const right = cheek + Math.round(shift * (turn < 0 ? 1 : 0.42))
+		const strip = (a, b, start, end) => {
+			if (end > start) ctx.drawImage(img, 132 + a, y, b - a, 4, 160 + start, y, end - start, 4)
+		}
+		strip(-radius, -cheek, -radius, left)
+		strip(-cheek, 0, left, shift)
+		strip(0, cheek, shift, right)
+		strip(cheek, radius, right, radius)
+	}
+	const shade = ctx.createRadialGradient(160 + turn * 50, 102, 48, 160 + turn * 25, 110, 159)
+	shade.addColorStop(0, 'transparent')
+	shade.addColorStop(1, `rgb(5 3 10 / ${Math.abs(turn) * 0.42})`)
+	ctx.globalCompositeOperation = 'source-atop'
+	ctx.fillStyle = shade
+	ctx.fillRect(0, 0, 320, 320)
+	ctx.globalCompositeOperation = 'source-over'
+}
+
+// Build a strip once, on first approach. Only the browser's animation runs
+// during a step. The centre frame is the original, untouched portrait.
+function turnSheet(img, size) {
+	const pixels = Math.ceil(size * Math.min(devicePixelRatio, 3))
+	const sheet = el('canvas', { className: 'puck', width: 9 * pixels, height: pixels, ariaHidden: 'true' })
+	const ctx = sheet.getContext('2d')
+	ctx.imageSmoothingQuality = 'high'
+	const view = el('canvas', { width: 320, height: 320 }).getContext('2d')
+	for (let i = 0; i < 9; i++) {
+		view.clearRect(0, 0, 320, 320)
+		drawTurn(view, img, (i - 4) / 4)
+		ctx.drawImage(view.canvas, i * pixels, 0, pixels, pixels)
+	}
+	img.replaceWith(sheet)
+	return sheet
+}
+
 function facing(x, y, size) {
-	return `translate(${x * 7}%, ${y * 7}%) rotate(${x * 7}deg) perspective(${size * 1.25}px) rotateX(${-y * 22}deg) rotateY(${x * 47}deg)`
+	return {
+		transform: `translate(${x * 4}%, ${y * 7}%) rotate(${x * 4}deg) perspective(${size * 1.35}px) rotateX(${-y * 22}deg) rotateY(${x * 25}deg)`,
+		objectPosition: `${50 + Math.round(x * 4) * 12.5}% 50%`,
+	}
 }
 
 // Commit to one stiff-legged step. Only reconsider the destination once the
@@ -58,13 +106,15 @@ function stepToward(img, pose) {
 	const from = facing(x, y, size), to = facing(pose.x, pose.y, size)
 	const lifted = { rotate: `${foot * 10}deg`, translate: `${foot * 10}% -3%` }
 	const planted = { rotate: '0deg', translate: '0 0' }
-	img.style.transform = pose.x || pose.y ? to : ''
+	const frames = Math.abs(Math.round(x * 4) - Math.round(pose.x * 4))
+	img.style.transform = pose.x || pose.y ? to.transform : ''
+	img.style.objectPosition = to.objectPosition
 	pose.step = img.animate([
-		{ transform: from, ...planted, easing: 'ease-out' },
-		{ transform: from, ...lifted, offset: 0.32 },
-		{ transform: to, ...lifted, offset: 0.58, easing: 'ease-in' },
-		{ transform: to, ...planted, offset: 0.83 },
-		{ transform: to, ...planted },
+		{ ...from, ...planted, easing: 'ease-out' },
+		{ ...from, ...lifted, offset: 0.32, easing: frames ? `steps(${frames + 1}, jump-none)` : 'linear' },
+		{ ...to, ...lifted, offset: 0.58, easing: 'ease-in' },
+		{ ...to, ...planted, offset: 0.83 },
+		{ ...to, ...planted },
 	], foot > 0 ? 300 : 340)
 	pose.step.onfinish = () => {
 		if (turning.get(img) !== pose) return
@@ -79,6 +129,7 @@ function restPucks() {
 	for (const [img, pose] of turning) {
 		pose.step?.cancel()
 		img.style.transform = ''
+		img.style.objectPosition = ''
 	}
 	turning.clear()
 }
@@ -97,10 +148,14 @@ function followPointer(e) {
 			if (!width || top + height < 0 || top > innerHeight) continue
 			const dx = e.clientX - left - width / 2, dy = e.clientY - top - height * 0.4
 			const distance = Math.hypot(dx, dy)
-			const img = frame.firstChild
+			let img = frame.firstChild
 			// A tap can replace the whole roster with the chat before this frame.
 			const greeting = openingChat && frame.parentElement === $('pill')
 			if (!greeting && distance > width + (turning.has(img) ? 115 : 75)) continue
+			if (img instanceof HTMLImageElement) {
+				if (!img.naturalWidth) continue
+				img = turnSheet(img, width)
+			}
 			const pose = turning.get(img) ?? { ...front, foot: dx < 0 ? -1 : 1 }
 			const scale = Math.max(distance, width * 0.65)
 			pose.target = { x: dx / scale, y: dy / scale }
