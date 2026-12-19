@@ -590,7 +590,8 @@ Bun.serve<{ listener?: Listener }>({
 	// Live dictation (dictation.ts): binary messages are audio, the text "stop" ends it.
 	websocket: {
 		idleTimeout: 120,
-		open(ws) { ws.data.listener = listen({ send: text => ws.send(text), close: () => ws.close() }) },
+		// The bots' names, so dictation writes "Indi" and not "India". OpenAI refuses keywords with line breaks or angle brackets.
+		open(ws) { ws.data.listener = listen({ send: text => ws.send(text), close: () => ws.close() }, [...new Set(['PuckBot', ...[...channels.values()].map(c => c.bot.name.replace(/[<>\r\n]/g, ' ').trim())])].filter(Boolean)) },
 		message(ws, message) {
 			if (typeof message === 'string') { if (message === 'stop') ws.data.listener?.stop() }
 			else ws.data.listener?.audio(message)

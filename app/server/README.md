@@ -43,7 +43,7 @@ Settings › General › Dictation picks who turns speech into text, on each dev
 | ElevenLabs Scribe v3 | 90+ | ElevenLabs | Billed by length |
 | Whisper (whisper.cpp) | Any, switching between sentences | Stays on this computer | Free, needs a GPU to be quick |
 
-OpenAI writes the words into the message box while you speak. The page streams the microphone as 24 kHz PCM over a WebSocket to `GET /api/listen`, which accepts only sockets opened by PuckBot's own page and passes the audio to an OpenAI realtime transcription session with the key. Tapping the microphone again commits the audio, and the final transcript replaces the words typed so far. The session gets the languages from `PUCKBOT_DICTATION_LANGUAGES` and a prompt asking for text without filler words such as "um" or "ähm", as does OpenAI file dictation.
+OpenAI writes the words into the message box while you speak. The page streams the microphone as 24 kHz PCM over a WebSocket to `GET /api/listen`, which accepts only sockets opened by PuckBot's own page and passes the audio to an OpenAI realtime transcription session with the key. Tapping the microphone again commits the audio, and the final transcript replaces the words typed so far. The session gets the bots' names as keywords, so it spells them as you named them, the languages from `PUCKBOT_DICTATION_LANGUAGES`, and a prompt asking for text without filler words such as "um" or "ähm", as does OpenAI file dictation.
 
 For the other server providers, the page records you and `POST /api/transcribe?provider=<name>` passes the recording on with the key, which never reaches the browser or the log. ElevenLabs gets `no_verbatim`, and Deepgram leaves filler words out by default. Use keys from separate projects with a monthly budget.
 

@@ -77,7 +77,8 @@ export const ready = () => Object.keys(providers).filter(name => providers[name]
 // socket ends with the text "stop", which commits the audio; the final transcript then closes it.
 export const live = () => providers.openai.ready
 type Page = { send(text: string): void; close(): void }
-export function listen(page: Page) {
+// keywords are names it should spell as given, such as the bots' names.
+export function listen(page: Page, keywords: string[]) {
 	const base = strip(env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1').replace(/^http/, 'ws')
 	const upstream = new WebSocket(`${base}/realtime?intent=transcription`, { headers: { authorization: `Bearer ${env.OPENAI_API_KEY}` } } as unknown as string[])
 	// Audio waits until the session has its format, so none of it is read as the default.
@@ -102,7 +103,7 @@ export function listen(page: Page) {
 	}
 	upstream.onopen = () => upstream.send(JSON.stringify({ type: 'session.update', session: { type: 'transcription', audio: { input: {
 		format: { type: 'audio/pcm', rate: 24000 },
-		transcription: { model: 'gpt-live-transcribe', delay: 'low', prompt: CLEAN, ...(languages.length ? { languages } : {}) },
+		transcription: { model: 'gpt-live-transcribe', delay: 'low', prompt: CLEAN, keywords, ...(languages.length ? { languages } : {}) },
 		turn_detection: null,
 	} } } }))
 	upstream.onmessage = message => {
