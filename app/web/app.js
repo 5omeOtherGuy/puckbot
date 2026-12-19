@@ -1171,7 +1171,8 @@ function welcome() {
 		el('button', { className: 'go', textContent: 'Add a bot', onclick: openAdd })))
 }
 
-// Add a bot: a name, its Amp thread and, optionally, its backup project for the details pane.
+// Add a bot: a name and job with the Amp project its thread starts in, which also holds its backup,
+// or an existing thread and, optionally, its backup project for the details pane.
 function openAdd() {
 	closeMenu()
 	const form = $('add').firstElementChild
@@ -1179,14 +1180,16 @@ function openAdd() {
 	const error = el('p', { className: 'error', hidden: true })
 	const submit = el('button', { className: 'go', textContent: 'Add bot' })
 	const job = el('textarea', { name: 'job', required: true, rows: 3, maxLength: 2000, placeholder: 'Plan my week, keep my reading list and remind me of deadlines.' })
+	const project = field('Project (create it in Amp first)', 'project', 'https://ampcode.com/@you/bot-name')
 	const existing = el('details', {}, el('summary', { textContent: 'Use an existing bot thread instead' }),
 		field('Amp thread URL or ID', 'thread', 'https://ampcode.com/threads/T-…', false),
 		field('Backup project (optional, fills the details pane)', 'backup', 'https://ampcode.com/@you/bot', false))
-	const note = el('p', { textContent: 'A new bot gets a private, pinned Amp thread in an orb. Setup takes about a minute. Setup and messages count toward your Amp bill.' })
+	const note = el('p', { textContent: 'A new bot gets a private, pinned Amp thread in an orb, in this project. Setup takes about a minute. Setup and messages count toward your Amp bill.' })
 	existing.querySelector('summary').onclick = e => {
 		e.preventDefault()
 		existing.open = !existing.open
-		job.disabled = job.parentElement.hidden = note.hidden = existing.open
+		job.disabled = job.parentElement.hidden = note.hidden = project.hidden = existing.open
+		project.querySelector('input').disabled = existing.open
 		existing.querySelector('[name=thread]').required = existing.open
 		error.hidden = true
 	}
@@ -1194,7 +1197,7 @@ function openAdd() {
 		el('h2', { textContent: 'Add a bot' }),
 		el('button', { type: 'button', className: 'round close', ariaLabel: 'Close', onclick: closeAdd }, svg('M6 6l12 12M18 6 6 18')),
 		field('Name', 'name', 'Primary'),
-		el('label', {}, 'Job', job), existing, note,
+		el('label', {}, 'Job', job), project, existing, note,
 		error, submit)
 	form.onsubmit = async e => {
 		e.preventDefault()

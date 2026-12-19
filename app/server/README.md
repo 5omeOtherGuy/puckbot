@@ -2,15 +2,17 @@
 
 This Bun server serves the PuckBot web app from `../web` and connects it to your bots' Amp threads. It listens on `127.0.0.1` only. `../../install.sh` installs and starts it.
 
-To send, the server runs `@ampcode/sdk` `execute()` with `continue: <bot thread>` and `executor: 'orb'`, so each turn runs in the bot's own orb. It sends one message per bot at a time and queues the rest, and it streams each assistant text block to the page over server-sent events.
+The server talks to bots through [Amp's Threads API](https://ampcode.com/api/external) with a personal access token in `AMP_THREADS_TOKEN`. Create the token in Amp's settings for your whole account, not a workspace, with only `amp.api:threads:write`, `amp.api:threads.meta:read`, `amp.api:threads.meta:write` (to pin new bots) and `amp.api:threads.contents:read`. The server never logs the token or sends it to the browser.
 
-To show history, the server runs `amp threads list --json` every `PUCKBOT_POLL_MS` (3 s by default) and exports a bot's thread with `amp threads export` only when it changed, every 6 s while the bot works, and at least once a minute. That is how messages sent from Amp, other threads or routines reach PuckBot. Neither command runs a model, so polling costs no tokens. After Amp refuses a read ("Too many full reads of this thread"), the server waits 20 s before reading that bot again.
+To send, the server posts the message to the bot's thread with a message ID derived from the page's job ID, so a retry after a timeout never adds a second message. It sends one message per bot at a time and queues the rest. It then reads the thread's state and messages every 2 s and sends each finished assistant message to the page over server-sent events. The API has no live stream, so a reply appears message by message, a few seconds after each one finishes.
 
-The Amp CLI that the SDK starts uses this computer's Amp login. The server never reads that credential and never sends it to the browser or the log.
+To show history, the server reads each bot's thread state every `PUCKBOT_POLL_MS` (3 s by default) and reads its messages only when the state changed, every 6 s while the bot works, and at least every 5 minutes. After the first full read, it reads only the newest page. The API's messages don't say which thread, schedule or plugin sent a message, so when one arrives that no person wrote, the server reads the thread once with `amp threads export` to learn its sender. That is how messages sent from Amp, other threads or routines reach PuckBot. Neither read runs a model, so polling costs no tokens.
+
+The bundled Amp CLI, which uses this computer's Amp login, still reads those senders, Connect apps, orb sizes and, when you add a bot, whether its thread is a private, unshared orb, which the API doesn't report. The server never reads that credential and never sends it to the browser or the log.
 
 ## Add a bot
 
-`POST /api/` with `{ name, job }` starts a private orb from an empty directory. Keep `PUCKBOT_STATE` outside any Git checkout so Amp doesn't infer a project. The server checks the thread export for a saved profile, pin and title, and the setup turn's `update_thread` result for the `bot` label, because Amp's export has no labels. With `{ name, thread, backup? }`, the server checks that this computer's Amp login can export a private, unshared orb thread. It doesn't set up a profile on import. Supplying a first backup URL for an existing bot links it without duplicating the bot. The list lives in `$PUCKBOT_STATE/bots.json`.
+`POST /api/` with `{ name, job, project }` starts a private orb thread in the bot's project (`https://ampcode.com/@you/project`), titled with its name and labeled `bot`. Create the project in Amp first; the API can't create projects. The project is also the bot's backup. The server pins the thread, waits for the setup turn that saves the profile with `bot_profile`, then checks the `bot_profile` result and the thread's pin, title and label. With `{ name, thread, backup? }`, the server checks that this computer's Amp login can export a private, unshared orb thread. It doesn't set up a profile on import. Supplying a first backup URL for an existing bot links it without duplicating the bot. The list lives in `$PUCKBOT_STATE/bots.json`.
 
 ## Settings
 
@@ -18,7 +20,8 @@ The Amp CLI that the SDK starts uses this computer's Amp login. The server never
 | --- | --- | --- |
 | `PUCKBOT_PORT` | `8796` | Port on `127.0.0.1`. |
 | `PUCKBOT_STATE` | `~/.local/state/puckbot` | Bot list, chosen avatars and backup clones. |
-| `PUCKBOT_POLL_MS` | `3000` | How often to check for changed threads. |
+| `AMP_THREADS_TOKEN` | required | Amp personal access token for the Threads API, as above. |
+| `PUCKBOT_POLL_MS` | `3000` | How often to read each bot's thread state. |
 | `PUCKBOT_BOTS` | unset | A fixed bot list instead of `bots.json`: `id=Name=T-…[=backup URL]`, comma-separated. Disables **Add a bot**. |
 | `AMP_CLI_PATH` | unset | Fallback if the bundled CLI is absent. It doesn't override the installed package. |
 | `PUCKBOT_ALLOWED_LOGIN` | unset | Accept only requests that carry this Tailscale login. See below. |
@@ -49,7 +52,7 @@ This replaces the Host check with a check of the `Tailscale-User-Login` header. 
 | `GET /api/<bot>/messages` | The last 200 parsed messages and the history version |
 | `GET /api/<bot>/conversation?with=<thread>` | Everything this bot and another thread said to each other |
 | `GET /api/<bot>/events?since=<seq>` | Events: `queued`, `thinking`, `tool`, `block`, `done`, `error`, `history` and `details` |
-| `POST /api/<bot>/messages` | Queues `{ id, text }` for the bot |
+| `POST /api/<bot>/messages` | Queues `{ id, text }` for the bot. Sending an `id` again doesn't send the message twice |
 | `GET /api/<bot>/details` | Profile (with its description and account names), memory count, linked bots, tasks, library and routines from the bot's backup, plus its orb `size` |
 | `POST /api/<bot>/puck` | Saves the bot's avatar |
 | `POST /api/<bot>/prefs` | Saves `{ hidden }` or `{ react: { key, emoji } }` in `$PUCKBOT_STATE/prefs.json`. The bots never see these |

@@ -1,4 +1,6 @@
-// Turns `amp threads export` output into the chat the shell shows, the way Grok Bot does:
+import type { Block, Raw } from './threads.ts'
+
+// Turns a thread's messages from Amp's Threads API into the chat the shell shows, the way Grok Bot does:
 // the owner's own words and the bot's replies as bubbles, other threads' messages and
 // wake-ups as one muted line each, and tool calls hidden.
 export type Message =
@@ -12,24 +14,18 @@ export type Message =
 	// The bot created a routine; the text is its name.
 	| { kind: 'routine'; text: string; at: string }
 
-type Block = { type: string; text?: string; name?: string; input?: unknown; id?: string; toolUseID?: string; run?: { status?: string; result?: unknown } }
-type Raw = { role: 'user' | 'assistant'; createdAt?: string; content: Block[]; state?: { type?: string }; meta?: Record<string, unknown> }
-export type Thread = {
-	updatedAt?: string; messages: Raw[]; pinned?: boolean; title?: string
-	meta: { visibility: string; executorType: string; projectID?: string; sharedUserIDs?: string[]; sharedGroupIDs?: string[] }
-}
 
 export const SETUP = 'Set yourself up as a private Puckbot bot.'
 
 // `bots` holds the other bots' thread IDs, so tool calls that reach them become "Messaged" lines.
-export function parse(thread: Thread, self: string, bots: string[]) {
+export function parse(raws: Raw[], self: string, bots: string[]) {
 	const messages: Message[] = []
 	// After a details-pane edit, the bot's short acknowledgement stays hidden.
 	let quiet = false
 	// Tool calls that create routines, until their results show which ones were made.
 	const creating = new Map<string, string>()
 	const announced = new Set<string>()
-	for (const raw of thread.messages) {
+	for (const raw of raws) {
 		const at = raw.createdAt ?? ''
 		const meta = raw.meta ?? {}
 		if (raw.role === 'user') {
@@ -45,7 +41,7 @@ export function parse(thread: Thread, self: string, bots: string[]) {
 			// The first text block is what was sent; the plugin's context and Amp's notes follow it.
 			const text = raw.content.find(block => block.type === 'text')?.text?.trim()
 			if (!text) continue
-			if (raw === thread.messages[0] && text.startsWith(`${SETUP}\n`)) continue
+			if (raw === raws[0] && text.startsWith(`${SETUP}\n`)) continue
 			quiet = text.startsWith(EDIT) || text.startsWith(ROUTINE_EDIT)
 			if (quiet) {
 				messages.push({ kind: 'wake', text: text.startsWith(EDIT) ? 'Profile changed in PuckBot' : 'Routine changed in PuckBot', at })
@@ -72,11 +68,7 @@ export function parse(thread: Thread, self: string, bots: string[]) {
 			}
 		}
 	}
-	// The bot is still working when its last turn hasn't finished.
-	const last = thread.messages.at(-1)
-	const recent = Date.now() - Date.parse(thread.updatedAt ?? last?.createdAt ?? '') < 10 * 60_000
-	const working = recent && (last?.role === 'user' || (last?.role === 'assistant' && last.state?.type !== 'complete'))
-	return { messages, working }
+	return messages
 }
 
 // Bots call bot_routine directly or, more often, from a code_exec script such as

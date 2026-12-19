@@ -15,7 +15,7 @@ PuckBot is a Bun server on `127.0.0.1` that serves `app/web` and talks to bots, 
 .agents/skills/verify-puckbot/verify.sh launch
 ```
 
-It installs the server's locked dependencies, starts a fresh instance with its own `PUCKBOT_STATE` under `/tmp/puckbot-verify/<run>/` on a random port from 18700, and prints `RUN`, `PORT`, `URL`, `STATE`, `EVIDENCE`. It is ready when it prints `READY` (`GET /api/` answered 200). In an orb it runs as the supervised service `pbv-<run>`; elsewhere as a background process with a pidfile. Instances never share state, so several runs can coexist. Never drive the tester's or owner's own instance on port 8796.
+Export `AMP_THREADS_TOKEN` first (see `app/server/README.md`); the instance inherits it. It installs the server's locked dependencies, starts a fresh instance with its own `PUCKBOT_STATE` under `/tmp/puckbot-verify/<run>/` on a random port from 18700, and prints `RUN`, `PORT`, `URL`, `STATE`, `EVIDENCE`. It is ready when it prints `READY` (`GET /api/` answered 200). In an orb it runs as the supervised service `pbv-<run>`; elsewhere as a background process with a pidfile. Instances never share state, so several runs can coexist. Never drive the tester's or owner's own instance on port 8796.
 
 The new instance has no bots and shows the **Add your first bot** screen. That is the baseline.
 
@@ -62,7 +62,7 @@ Save everything under `$EVIDENCE` (`.amp/in/artifacts/verify-puckbot/<run>/`), n
 - `verify.sh bots <run>` for what PuckBot persisted.
 - `server.log`, which cleanup copies into `$EVIDENCE`.
 
-Drive the real path: the page, a real Amp turn, the real plugin. Do not stub `execute()` or call `/api/` in place of a page action you are proving. A mocked SDK is fine only for error paths that would otherwise cost a turn per case, and the report must say so.
+Drive the real path: the page, a real Amp turn, the real plugin. Do not stub the Threads API or call `/api/` in place of a page action you are proving. A mocked `fetch` is fine only for error paths that would otherwise cost a turn per case, and the report must say so.
 
 ## Cleanup
 

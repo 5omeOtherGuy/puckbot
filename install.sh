@@ -27,6 +27,7 @@ if ! amp threads list --limit 1 --json >/dev/null; then
 	echo "Sign in to Amp in the browser window that opens."
 	amp login || fail "Amp sign-in did not finish. Run: app/server/node_modules/.bin/amp login"
 fi
+[[ -n ${AMP_THREADS_TOKEN:-} ]] || fail "Set AMP_THREADS_TOKEN to an Amp personal access token for your whole account with only threads:write, threads.meta:read, threads.meta:write and threads.contents:read. See app/server/README.md."
 echo "Git, Bun and Amp are ready."
 
 say "2/3 Installing the bots plugin into your personal Amp plugins"
