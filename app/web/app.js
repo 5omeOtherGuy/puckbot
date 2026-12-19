@@ -36,6 +36,8 @@ function portrait(b, place) {
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const front = { x: 0, y: 0 }
+// Only turning follows the pointer. Other poses are finishing their walk back.
+const poses = new Map()
 let turning, aimFrame, touchReset
 
 // All the 263 × 320 portraits share a round body above the legs. Wrap the
@@ -97,7 +99,7 @@ function stepToward(pose) {
 	const dx = target.x - x, dy = target.y - y
 	const distance = Math.hypot(dx, dy)
 	if (target === front && !distance) {
-		turning = null
+		poses.delete(img)
 		return
 	}
 	if (target !== front && distance < 0.18) return
@@ -119,7 +121,7 @@ function stepToward(pose) {
 		{ ...to, ...planted },
 	], foot > 0 ? 300 : 340)
 	pose.step.onfinish = () => {
-		if (turning !== pose) return
+		if (poses.get(img) !== pose) return
 		pose.step = null
 		stepToward(pose)
 	}
@@ -129,15 +131,18 @@ function faceFront() {
 	if (!turning) return
 	turning.target = front
 	if (!turning.step) stepToward(turning)
+	turning = null
 }
 
 function restPucks() {
 	cancelAnimationFrame(aimFrame)
 	clearTimeout(touchReset)
-	if (!turning) return
-	turning.step?.cancel()
-	turning.img.style.transform = ''
-	turning.img.style.objectPosition = ''
+	for (const { img, step } of poses.values()) {
+		step?.cancel()
+		img.style.transform = ''
+		img.style.objectPosition = ''
+	}
+	poses.clear()
 	turning = null
 }
 
@@ -174,12 +179,13 @@ function followPointer(e) {
 		const dx = e.clientX - left - width / 2, dy = e.clientY - top - height * 0.4
 		let img = frame.firstChild
 		if (turning?.img !== img) {
-			restPucks()
+			faceFront()
 			if (img instanceof HTMLImageElement) {
 				if (!img.naturalWidth) return
 				img = turnSheet(img, width)
 			}
-			turning = { img, ...front, foot: dx < 0 ? -1 : 1 }
+			turning = poses.get(img) ?? { img, ...front, foot: dx < 0 ? -1 : 1 }
+			poses.set(img, turning)
 		}
 		const scale = Math.max(Math.hypot(dx, dy), width * 0.65)
 		turning.target = { x: dx / scale, y: dy / scale }
