@@ -22,5 +22,4 @@ Preconditions:
 
 ## Gotchas
 
-- PuckBot polls Amp every 3 s and reads a working thread every 6 s. Allow 15 s after the reply lands.
-- Amp limits how often a thread can be read in full; after "Too many full reads" PuckBot waits 20 s. Do not run other `amp threads export` loops on the same thread while proving this.
+- PuckBot reads each bot's state every 3 s and a working thread's messages every 6 s. Amp's agent state trails the agent by about 10 s, so allow 20 s after the reply lands.

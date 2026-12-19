@@ -1,7 +1,7 @@
 // PuckBot server: the web shell -> this server -> a bot's Amp thread and back.
-// The Amp CLI that @ampcode/sdk spawns uses this host's Amp login; nothing here
-// reads, forwards or logs that credential.
-import { execute } from '@ampcode/sdk'
+// Chat, history and bot setup go through Amp's Threads API with AMP_THREADS_TOKEN (threads.ts).
+// The bundled Amp CLI, which uses this host's Amp login, still reads Connect apps, orb sizes and
+// thread visibility. Nothing here logs or forwards either credential.
 import { existsSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -9,9 +9,10 @@ import { join } from 'node:path'
 import { plugins, servers, skills, tools, type Apps, type Tool } from './apps.ts'
 import { total, usage, week, type Usage } from './usage.ts'
 import { Backup } from './details.ts'
-import { EDIT, SETUP, parse, ROUTINE_EDIT, shown, type Message, type Thread } from './history.ts'
+import { EDIT, SETUP, parse, ROUTINE_EDIT, shown, type Message } from './history.ts'
 import { version } from './package.json'
 import { availableUpdate } from './releases.ts'
+import { ApiError, create, Messages, messageID, metadata, pin, post, waitForReply, type AgentState, type Raw } from './threads.ts'
 
 type Bot = { id: string; name: string; thread: string; backup?: string }
 // edit: a profile or routine change from the details pane, which the chat shows as one line.
@@ -21,16 +22,20 @@ type Event = { seq: number; type: string; [key: string]: unknown }
 type Card = { kind: string; id: string; [key: string]: unknown }
 type Closed = { card: Card; result: string; at: string }
 
+if (!process.env.AMP_THREADS_TOKEN) {
+	console.error('Set AMP_THREADS_TOKEN to an Amp personal access token for your whole account with only threads:write, threads.meta:read, threads.meta:write and threads.contents:read. See README.md.')
+	process.exit(1)
+}
 const port = Number(process.env.PUCKBOT_PORT ?? 8796)
 const release = Bun.spawnSync(['git', 'rev-parse', '--short', 'HEAD'], { cwd: import.meta.dir }).stdout.toString().trim()
 let updateCheck: Promise<string | null> | undefined
 let nextCheck = 0
 const allowedLogin = process.env.PUCKBOT_ALLOWED_LOGIN ?? ''
-// How often to check which threads changed, to pick up messages sent from Amp or by routines.
+// How often to read each bot's state, to pick up messages sent from Amp or by routines.
 const pollMs = Number(process.env.PUCKBOT_POLL_MS ?? 3000)
 const historyLimit = 200
 
-// The same Amp CLI the SDK uses: its own package first, then AMP_CLI_PATH, then PATH.
+// The Amp CLI bundled with @ampcode/sdk first, then AMP_CLI_PATH, then PATH.
 const ampBin = [join(import.meta.dir, 'node_modules/.bin/amp'), process.env.AMP_CLI_PATH].find(path => path && existsSync(path)) ?? 'amp'
 async function amp(args: string[]) {
 	const child = Bun.spawn([ampBin, ...args], { stdout: 'pipe', stderr: 'pipe' })
@@ -38,8 +43,13 @@ async function amp(args: string[]) {
 	if (code !== 0) throw new Error(`amp ${args[1]} exited ${code}: ${err.slice(0, 200)}`)
 	return out
 }
-// Titles of the owner's recent threads, to name senders that aren't bots.
+// Titles of threads that messaged a bot and aren't bots, read once each.
 const titles = new Map<string, string>()
+function learnTitle(thread: string) {
+	if (titles.has(thread)) return
+	titles.set(thread, '')
+	metadata(thread).then(meta => titles.set(thread, meta.title ?? ''), () => {})
+}
 
 // Backup clones, the bot list and the Puck each bot shows, kept outside the checkout.
 const stateDir = process.env.PUCKBOT_STATE ?? join(homedir(), '.local/state/puckbot')
@@ -76,16 +86,18 @@ class BotChannel {
 	listeners = new Set<(e: Event) => void>()
 	// The parsed thread, and the last event it already contains.
 	snapshot: { messages: Message[]; working: boolean; version: string; through: number } = { messages: [], working: false, version: '', through: 0 }
-	reading?: Promise<Thread | undefined>
+	reading?: Promise<boolean>
+	messages: Messages
+	// The last state Amp reported for the bot, and what changed since the last history read.
+	agent?: AgentState
 	updated = ''
 	readAt = 0
-	// Amp refuses frequent full reads of one thread ("Too many full reads"); wait before retrying.
-	retryAt = 0
 	cards: Card[] = []
 	closed: Closed[] = []
 	backup?: Backup
 
 	constructor(readonly bot: Bot) {
+		this.messages = new Messages(bot.thread)
 		if (bot.backup) this.backup = new Backup(bot.backup, bot.thread, join(stateDir, 'backups', bot.id))
 	}
 
@@ -121,23 +133,24 @@ class BotChannel {
 	// Re-read the thread unless a PuckBot send is in progress; that run's events cover it,
 	// and drain() reads again as soon as the queue is empty.
 	refresh() {
-		if (this.running || this.queue.length) return Promise.resolve(undefined)
+		if (this.running || this.queue.length) return Promise.resolve(false)
 		this.reading ??= (async () => {
 			const through = this.seq
 			try {
-				const thread = JSON.parse(await amp(['threads', 'export', this.bot.thread])) as Thread
+				const raws = await this.messages.read()
 				this.readAt = Date.now()
-				const { messages, working } = parse(thread, this.bot.thread, [...bots.values()].map(bot => bot.thread))
+				const others = [...bots.values()].map(bot => bot.thread)
+				const messages = parse(raws, this.bot.thread, others)
+				for (const m of messages) if (m.kind === 'from' && !others.includes(m.thread)) learnTitle(m.thread)
+				const working = this.agent?.state === 'working' || this.agent?.state === 'awaiting_approval'
 				const version = `${messages.length}:${working}:${Bun.hash(JSON.stringify(messages.at(-1) ?? null))}`
-				if (version === this.snapshot.version) return thread
+				if (version === this.snapshot.version) return true
 				this.snapshot = { messages, working, version, through }
 				this.emit('history', { version })
-				return thread
+				return true
 			} catch (error) {
-				const text = String(error instanceof Error ? error.message : error)
-				if (text.includes('Too many full reads')) this.retryAt = Date.now() + 20_000
-				console.error(`bot ${this.bot.id} history failed: ${text.slice(0, 300)}`)
-				return undefined
+				console.error(`bot ${this.bot.id} history failed: ${String(error instanceof Error ? error.message : error).slice(0, 300)}`)
+				return false
 			} finally {
 				this.reading = undefined
 			}
@@ -160,6 +173,8 @@ class BotChannel {
 	}
 
 	enqueue(job: Job) {
+		// A job ID the page already sent is the same message, not a new one.
+		if (this.queue.some(queued => queued.id === job.id) || this.events.some(e => e.msg === job.id)) return
 		this.queue.push(job)
 		this.emit('queued', { msg: job.id, text: job.text, edit: job.edit, ahead: this.queue.length - 1 + (this.running ? 1 : 0) })
 		void this.drain()
@@ -176,24 +191,25 @@ class BotChannel {
 		void this.refresh()
 	}
 
+	// Posts the job with an ID derived from it, so a retry never adds a second message, then shows
+	// each finished assistant message of the reply. Amp's API has no live stream, so text appears
+	// message by message, a few seconds after each one finishes.
 	async run(job: Job) {
 		const started = Date.now()
+		const id = messageID(`${this.bot.thread}:${job.id}`)
 		this.emit('thinking', { msg: job.id })
 		let blocks = 0
+		let tools = 0
+		const show = (reply: Raw[]) => {
+			const content = reply.flatMap(raw => raw.content)
+			const texts = content.filter(block => block.type === 'text' && shown(block.text ?? '')).map(block => shown(block.text ?? ''))
+			const calls = content.filter(block => block.type === 'tool_use')
+			for (; tools < calls.length; tools++) this.emit('tool', { msg: job.id, name: calls[tools].name })
+			for (; blocks < texts.length; blocks++) this.emit('block', { msg: job.id, index: blocks, text: texts[blocks] })
+		}
 		try {
-			for await (const message of execute({
-				prompt: job.text,
-				options: { continue: this.bot.thread, executor: 'orb', noArchiveAfterExecute: true },
-			})) {
-				if (message.type !== 'assistant' || message.parent_tool_use_id) continue
-				for (const block of message.message.content) {
-					if (block.type === 'text' && shown(block.text)) {
-						this.emit('block', { msg: job.id, index: blocks++, text: shown(block.text) })
-					} else if (block.type === 'tool_use') {
-						this.emit('tool', { msg: job.id, name: block.name })
-					}
-				}
-			}
+			await post(this.bot.thread, job.text, id)
+			this.agent = await waitForReply(this.messages, raws => raws.findIndex(raw => raw.messageID === id), show).then(meta => meta.agentState)
 			this.emit('done', { msg: job.id, ms: Date.now() - started, blocks })
 		} catch (error) {
 			const text = error instanceof Error ? error.message : String(error)
@@ -277,26 +293,25 @@ async function readTools(id: string) {
 	return list
 }
 
-// One cheap list call tells which bot threads changed; only those are exported again.
-// Neither call runs a model, so polling costs no tokens.
+// One small metadata read per bot tells which bots changed; only those read their messages again,
+// from the newest page. Neither read runs a model, so polling costs no tokens. Bots go one at a time,
+// so a first start doesn't run an export for every bot at once.
 async function poll() {
-	try {
-		const list = JSON.parse(await amp(['threads', 'list', '--json', '--limit', '100'])) as { id: string; title: string; updated: string }[]
-		for (const thread of list) titles.set(thread.id, thread.title)
-		for (const channel of channels.values()) {
-			// A changed backup renames the bot in the sidebar; a cheap fetch at most once a minute.
-			void channel.readDetails(60_000)
-			// The list's time moves when a message arrives but not when the bot's reply finishes,
-			// so a working bot is re-read every 6 s and every bot at least once a minute. Amp limits
-			// full reads per thread, shared with every other reader, so this stays well under it.
-			const updated = list.find(thread => thread.id === channel.bot.thread)?.updated ?? ''
+	for (const channel of channels.values()) {
+		// A changed backup renames the bot in the sidebar; a cheap fetch at most once a minute.
+		void channel.readDetails(60_000)
+		try {
+			const meta = await metadata(channel.bot.thread)
+			channel.agent = meta.agentState
+			// agentState trails the agent by about 10 s, so a working bot is read every 6 s and every bot
+			// at least every 5 minutes, besides each change Amp reports.
+			const updated = `${meta.updatedAt}:${meta.stats?.messageCount}:${meta.agentState?.state}`
 			const since = Date.now() - channel.readAt
-			const due = Date.now() >= channel.retryAt &&
-				(updated !== channel.updated || (channel.snapshot.working && since >= 6_000) || since >= 60_000)
+			const due = updated !== channel.updated || (channel.snapshot.working && since >= 6_000) || since >= 5 * 60_000
 			if (due && await channel.refresh()) channel.updated = updated
+		} catch (error) {
+			console.error(`bot ${channel.bot.id} poll failed: ${String(error instanceof Error ? error.message : error).slice(0, 300)}`)
 		}
-	} catch (error) {
-		console.error(`poll failed: ${String(error instanceof Error ? error.message : error).slice(0, 300)}`)
 	}
 	setTimeout(poll, pollMs)
 }
@@ -388,45 +403,53 @@ async function decide(channel: BotChannel, req: Request) {
 
 const byThread = new Map([...channels.values()].map(channel => [channel.bot.thread, channel]))
 
-// Starts a new bot: a private No Project orb thread (the empty directory has no Git remote) whose
-// first turn sets the bot's profile with the bots plugin, pins the thread so Amp keeps its orb, and
-// labels it `bot` so sidebar views can find every bot without a list of thread IDs.
-async function createBot(name: string, job: string) {
-	const home = join(stateDir, 'new-bot')
-	await mkdir(home, { recursive: true, mode: 0o700 })
-	const prompt = [
+// Starts a new bot: a private orb thread in the bot's own project, named after the bot, labeled `bot`
+// so sidebar views can find every bot without a list of thread IDs, and pinned so Amp keeps its orb.
+// Its first turn sets the bot's profile with the bots plugin. Returns once that turn has finished.
+async function createBot(name: string, job: string, project: string) {
+	const message = [
 		SETUP,
-		`1. Call bot_profile once with exactly ${JSON.stringify({ name, instructions: job })}. If using code_exec, print the tool result with text(). Save the job for future turns; do not run it now.`,
-		`2. Call amp.update_thread with pinned: true, title: ${JSON.stringify(name)} and labels: { add: ["bot"] }. The owner asked for this so Amp keeps this bot's orb between wakes and lists it with the other bots. If using code_exec, print the result with text().`,
+		`Call bot_profile once with exactly ${JSON.stringify({ name, instructions: job })}. If using code_exec, print the tool result with text(). Save the job for future turns; do not run it now.`,
 		`If bot_profile is not available, say "The bots plugin is not installed" and stop. Otherwise reply with one short line introducing yourself.`,
 	].join('\n')
-	let thread = ''
-	for await (const message of execute({ prompt, options: { cwd: home, executor: 'orb', visibility: 'private', noArchiveAfterExecute: true } })) {
-		thread ||= message.session_id
+	const { thread } = await create({ project, title: name, labels: ['bot'], visibility: 'private', message })
+	// addBot refuses the bot if this didn't pin it.
+	await pin(thread.id).catch(error => console.error(`pin of ${thread.id} failed: ${String(error instanceof Error ? error.message : error).slice(0, 300)}`))
+	try {
+		await waitForReply(new Messages(thread.id), raws => (raws.length ? 0 : -1), () => {}, 10 * 60_000)
+	} catch (error) {
+		console.error(`setup of ${thread.id} failed: ${String(error instanceof Error ? error.message : error).slice(0, 300)}`)
 	}
-	return thread
+	return thread.id
 }
 
 // Adds a bot from the page. Its first history read proves this host's Amp login can open the thread.
 async function addBot(req: Request) {
 	if (!botsFile) return new Response('This server takes its bots from PUCKBOT_BOTS. Add the bot there and restart.', { status: 409 })
-	const body = (await req.json().catch(() => ({}))) as { name?: unknown; thread?: unknown; backup?: unknown; job?: unknown }
+	const body = (await req.json().catch(() => ({}))) as { name?: unknown; thread?: unknown; backup?: unknown; job?: unknown; project?: unknown }
 	const name = typeof body.name === 'string' ? body.name.trim() : ''
 	const existing = typeof body.thread === 'string' ? body.thread.trim() : ''
 	let thread = existing.match(/^(?:https:\/\/ampcode\.com\/threads\/)?(T-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?(?:[?#].*)?$/)?.[1]
-	const backup = typeof body.backup === 'string' && body.backup.trim() ? body.backup.trim() : undefined
+	let backup = typeof body.backup === 'string' && body.backup.trim() ? body.backup.trim() : undefined
+	const project = typeof body.project === 'string' ? body.project.trim() : ''
 	const job = typeof body.job === 'string' ? body.job.trim() : ''
 	if (!name || name.length > 40 || /[\n\r\0]/.test(name)) return new Response('Give the bot a name of up to 40 characters.', { status: 400 })
 	if (existing && !thread) return new Response('Paste an Amp thread URL like https://ampcode.com/threads/T-… or its full T-… ID.', { status: 400 })
 	if (backup && !/^https:\/\/ampcode\.com\/@[\w.-]+\/[\w.-]+$/.test(backup)) return new Response('The backup must be an https://ampcode.com/@you/project URL.', { status: 400 })
 	if (!thread && !job) return new Response('Describe the bot’s job, or paste an existing bot thread.', { status: 400 })
 	if (!thread) {
+		// The bot's project holds its thread and its backup. Amp's API can't create projects.
+		const path = project.match(/^https:\/\/ampcode\.com\/@([\w.-]+\/[\w.-]+)$/)?.[1]
+		if (!path) return new Response('Give the bot’s Amp project as https://ampcode.com/@you/project. Create the project in Amp first.', { status: 400 })
+		backup ??= project
 		try {
-			thread = await createBot(name, job.slice(0, 2000))
-		} catch {
-			return new Response('Amp could not finish setup. Check Amp for a new thread before retrying, then check sign-in and credits.', { status: 502 })
+			thread = await createBot(name, job.slice(0, 2000), path)
+		} catch (error) {
+			const status = error instanceof ApiError ? error.status : 0
+			if (status === 404 || status === 400) return new Response(`Amp could not start a thread in ${project}. Check that the project exists and is yours.`, { status: 400 })
+			if (status === 402) return new Response('Amp is out of credits for this account.', { status: 402 })
+			return new Response('Amp did not confirm the new thread. Check Amp for a new thread before retrying.', { status: 502 })
 		}
-		if (!thread) return new Response('Amp did not return a thread. Check sign-in and credits.', { status: 502 })
 	}
 	const known = byThread.get(thread)
 	if (known) {
@@ -440,22 +463,21 @@ async function addBot(req: Request) {
 	let id = slug
 	for (let n = 2; channels.has(id); n++) id = `${slug}-${n}`
 	const channel = new BotChannel({ id, name, thread, backup })
-	const history = await channel.refresh()
 	const url = `https://ampcode.com/threads/${thread}`
-	if (!history) return new Response(`Amp could not read ${url}. Check the account and URL. If setup just finished, wait a minute and add this existing thread.`, { status: 400 })
-	const { meta } = history
+	if (!await channel.refresh()) return new Response(`Amp could not read ${url}. Check the URL and that the thread is yours. If setup just finished, wait a minute and add this existing thread.`, { status: 400 })
+	// The API's metadata has no visibility, sharing or executor, so the CLI's export still checks them.
+	type Export = { meta?: { visibility?: string; executorType?: string; sharedUserIDs?: string[]; sharedGroupIDs?: string[] } }
+	const { meta } = await amp(['threads', 'export', thread]).then(out => JSON.parse(out) as Export).catch(() => ({} as Export))
 	if (meta?.executorType !== 'sandbox' || meta.visibility !== 'private' || meta.sharedUserIDs?.length || meta.sharedGroupIDs?.length) {
 		return new Response('Use a private Amp orb thread that you own and have not shared.', { status: 400 })
 	}
 	if (!existing) {
 		// A search for bot_profile is not evidence that it ran. Check the plugin's result, including calls through code_exec.
-		const saved = history.messages.some(m => m.content.some(b => b.type === 'tool_result' && b.run?.status === 'done' &&
+		const saved = channel.messages.raws.some(m => m.content.some(b => b.type === 'tool_result' && b.run?.status === 'done' &&
 			JSON.stringify(b.run.result ?? '').includes('Saved. This profile replaces the previous one now.')))
 		if (!saved) return new Response(`Could not confirm bot_profile saved the job. Check the bots plugin and finish setup in ${url} before adding it as an existing thread. See Troubleshooting in the README.`, { status: 502 })
-		// Amp's export has no labels, so read them from the setup turn's update_thread result.
-		const labeled = history.messages.some(m => m.content.some(b => b.type === 'tool_result' && b.run?.status === 'done' &&
-			/"labels":\[[^\]]*"bot"/.test(JSON.stringify(b.run.result ?? ''))))
-		if (!history.pinned || history.title !== name || !labeled) return new Response(`The bot saved its profile. In Amp, pin ${url}, name it ${name} and add the label bot, then add it as an existing thread.`, { status: 502 })
+		const info = await metadata(thread).catch(() => undefined)
+		if (!info?.pinned || info.title !== name || !info.labels?.includes('bot')) return new Response(`The bot saved its profile. In Amp, pin ${url}, name it ${name} and add the label bot, then add it as an existing thread.`, { status: 502 })
 	}
 	bots.set(id, channel.bot)
 	channels.set(id, channel)
@@ -472,7 +494,7 @@ function trusted(req: Request) {
 	const host = req.headers.get('host') ?? ''
 	return host === `localhost:${port}` || host === `127.0.0.1:${port}`
 }
-const nameOf = (thread: string) => byThread.get(thread)?.bot.name ?? titles.get(thread) ?? 'another thread'
+const nameOf = (thread: string) => byThread.get(thread)?.bot.name || titles.get(thread) || 'another thread'
 function names(messages: Message[]) {
 	return Object.fromEntries(messages.flatMap(m => ('thread' in m ? [[m.thread, nameOf(m.thread)]] : [])))
 }
