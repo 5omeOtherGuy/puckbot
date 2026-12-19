@@ -4,7 +4,9 @@ import { OWN_POST, type Block, type Raw } from './threads.ts'
 // the owner's own words and the bot's replies as bubbles, other threads' messages and
 // wake-ups as one muted line each, and tool calls hidden.
 export type Message =
-	| { kind: 'me' | 'bot'; text: string; at: string }
+	| { kind: 'me'; text: string; at: string }
+	// id: the Amp message ID, which "Copy request ID" copies, as Grok Bot copies its request ID.
+	| { kind: 'bot'; text: string; at: string; id: string }
 	// A message another thread sent this bot. The shell shows a line; the text opens on click.
 	| { kind: 'from'; thread: string; text: string; at: string }
 	// This bot messaged another bot.
@@ -65,7 +67,7 @@ export function parse(raws: Raw[], self: string, bots: string[]) {
 		}
 		for (const block of raw.content) {
 			const text = block.type === 'text' ? shown(block.text ?? '') : ''
-			if (text && !quiet) messages.push({ kind: 'bot', text, at })
+			if (text && !quiet) messages.push({ kind: 'bot', text, at, id: raw.messageID })
 			if (block.type !== 'tool_use') continue
 			if (block.id && createsRoutine(block)) creating.set(block.id, at)
 			const input = JSON.stringify(block.input ?? '')
