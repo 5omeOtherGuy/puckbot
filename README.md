@@ -15,7 +15,7 @@ Use a terminal on your own computer. We tested Linux x64 with glibc and Bun 1.4.
 3. Install [Bun](https://bun.sh) and open a new terminal. Bun's shell installer needs `unzip`. Check `bun --version` and `git --version`. On macOS, if the new terminal can't find `bun`, Bun's installer found no `~/.zshrc` to edit: run `echo 'export PATH="$HOME/.bun/bin:$PATH"' >> ~/.zshrc` and open another terminal. If `git --version` asks to install the command line developer tools, accept and wait for it to finish. You don't need a separate Amp CLI or Node installation on the tested setup.
 
 ```sh
-git clone --branch v0.1.0-alpha.1 https://github.com/5omeOtherGuy/puckbot.git
+git clone --branch v0.1.0-alpha.2 https://github.com/5omeOtherGuy/puckbot.git
 cd puckbot
 ./install.sh
 ```
