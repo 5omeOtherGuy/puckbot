@@ -235,7 +235,6 @@ a.pill-button.go { background: var(--primary); color: #fff; }
 .set.usage { padding: 16px 21px 18px; }
 .set.usage > div { min-height: 0; padding: 0; border: 0; }
 .usage .big { margin: 0; font-size: 30px; line-height: 38px; color: inherit; }
-.set.week { margin-top: 30px; }
 .usage p { margin: 4px 0 0; color: var(--muted); }
 .usage .stack { display: flex; align-items: stretch; gap: 3px; height: 8px; margin-top: 22px; border-radius: 4px; overflow: hidden; }
 .usage .legend { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 14px 0 0; padding: 0; list-style: none; }

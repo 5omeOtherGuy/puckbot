@@ -1,4 +1,4 @@
-// Settings › Usage: what each bot used this week, from `amp threads usage <thread> --start --end`.
+// Settings › Usage: what each bot used since Monday, from `amp threads usage <thread> --start --end`.
 // The report is Markdown; this keeps the numbers and model names and drops routing links,
 // which name the owner's model provider connections.
 
@@ -22,8 +22,8 @@ export function usage(report: string): Usage {
 	}
 }
 
-// This week in the server's time zone, Monday 00:00 up to next Monday as Grok Bot's weekly usage
-// resets, and its days so far, each read on its own for the daily chart.
+// This week in the server's time zone, Monday 00:00 up to next Monday, and its days so far, each
+// read on its own for the daily chart. Amp has no weekly limit or reset; this is only the page's window.
 export function week(now = new Date()) {
 	const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7))
 	const day = (n: number) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + n)

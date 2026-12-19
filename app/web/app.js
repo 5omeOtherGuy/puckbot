@@ -919,7 +919,7 @@ function accountMenu(event) {
 	if (!usageData) loadUsage()
 	const box = $('account').getBoundingClientRect()
 	const menu = showItems([
-		['Amp' + (usageData?.bots ? ` · ${dollars(usageData.bots.reduce((n, r) => n + (r.usage?.cost ?? 0), 0))} this week` : ''), 'M4 18a8 8 0 1 1 16 0M12 18l4-5', () => openSettings('Usage')],
+		['Amp' + (usageData?.bots ? ` · ${dollars(usageData.bots.reduce((n, r) => n + (r.usage?.cost ?? 0), 0))} since Monday` : ''), 'M4 18a8 8 0 1 1 16 0M12 18l4-5', () => openSettings('Usage')],
 		'-',
 		['Get the iOS App', 'M8 3h8v18H8zM11 18h2', null],
 		['Changelog', 'M6 4h12v16H6zM9 8h6M9 12h6M9 16h4', () => window.open(changelog, '_blank', 'noopener,noreferrer')],
@@ -1012,8 +1012,9 @@ function updates() {
 	}).catch(() => { status.textContent = 'Couldn’t check GitHub. Try again later.' })
 	return el('div', { className: 'set updates' }, row([title, status], link))
 }
-// Settings › Usage: what the bots used this week through Amp, in dollars where Grok Bot shows a
-// share of a weekly limit, which Amp doesn't have. The server reads it at most every ten minutes.
+// Settings › Usage: what the bots used through Amp since Monday, in dollars. Grok Bot shows a share
+// of a weekly limit that resets; Amp has neither, so the page claims no limit or reset. The server
+// reads it at most every ten minutes.
 let usageData
 async function loadUsage(fresh = false) {
 	const response = await fetch(`/api/usage${fresh ? '?fresh' : ''}`).catch(() => null)
@@ -1030,11 +1031,10 @@ function usagePage() {
 	const rows = u.bots.filter(r => r.usage?.cost > 0).sort((a, c) => c.usage.cost - a.usage.cost)
 	const sum = key => u.bots.reduce((n, r) => n + (r.usage?.[key] ?? 0), 0)
 	const cost = sum('cost')
-	const left = Math.max(1, Math.ceil((Date.parse(u.end) - Date.now()) / 86_400_000))
 	const color = r => bot(r.id) ? ACCENTS[puckFor(bot(r.id))] : '#888'
 	const failed = u.bots.filter(r => r.error)
 	const link = (text, primary) => el('a', { className: `pill-button${primary ? ' go' : ''}`, href: AMP_SETTINGS, target: '_blank', rel: 'noopener', textContent: text })
-	const range = `${day(u.start)} – ${day(new Date(Date.parse(u.end) - 1).toISOString())}`
+	const since = day(u.start, { weekday: 'long', month: 'short', day: 'numeric' })
 	// Stacked daily chart: one layer per bot, in the legend's order, across the whole week.
 	const W = innerWidth < 600 ? 400 : 760, H = innerWidth < 600 ? 150 : 170, L = 44, B = 24, T = 8
 	const max = Math.max(...u.days.map((_, i) => rows.reduce((n, r) => n + r.daily[i], 0)), 0.01)
@@ -1076,27 +1076,24 @@ function usagePage() {
 	}
 	plot.onmouseleave = () => { tip.hidden = true; guide.setAttribute('visibility', 'hidden'); rings.replaceChildren() }
 	return [
-		el('div', { className: 'set week' }, el('div', {},
-			el('label', {}, 'Weekly usage', el('small', { textContent: `Resets in ${left} ${left === 1 ? 'day' : 'days'}` }),
-				el('small', { textContent: sum('paid') ? `${dollars(sum('paid'))} came from your paid credits.` : 'Your Amp plan covers it, with no paid credits used.' })),
-			el('span', { className: 'amount', textContent: dollars(cost) }))),
-		el('h5', { textContent: 'On-demand usage' }),
-		el('div', { className: 'set' }, row('Credits', link('Amp settings', true), `Paid credits this week: ${dollars(sum('paid'))}. Buy credits and set limits in Amp settings.`)),
-		el('h5', { textContent: 'Manage plan' }),
-		el('div', { className: 'set' }, row('Current plan: Amp', link('Manage plan'), 'Manage plan, payment methods, and invoices in Amp settings')),
-		el('h5', { textContent: 'PuckBot usage' }),
+		el('h5', { textContent: 'Bot usage since Monday' }),
 		el('div', { className: 'set usage' },
 			el('p', { className: 'big', textContent: dollars(cost) }),
-			el('p', { textContent: `of Amp usage by your bots · ${range}` }),
+			el('p', { textContent: `of Amp usage by your bots since ${since}` }),
 			el('p', { textContent: `${sum('requests').toLocaleString()} requests and ${Math.round(sum('runtimeMs') / 360_000) / 10} hours of bot computers` }),
+			el('p', { textContent: sum('paid') ? `${dollars(sum('paid'))} of it came from paid credits.` : 'Amp reports no paid credits used.' }),
 			el('div', { className: 'stack' }, ...rows.map(r => el('span', { style: `flex:${r.usage.cost};background:${color(r)}`, title: r.name }))),
 			el('ul', { className: 'legend' }, ...rows.map(r => el('li', {}, el('span', {}, el('i', { style: `background:${color(r)}` }), r.name), el('b', { textContent: share(100 * r.usage.cost / cost) })))),
-			rows.length ? plot : el('p', { className: 'later', textContent: 'No usage yet this week' }),
+			rows.length ? plot : el('p', { className: 'later', textContent: 'No usage since Monday' }),
 			...failed.map(r => el('p', { className: 'later', textContent: `Couldn't read ${r.name}: ${r.error}` }))),
 		el('h5', { textContent: 'By bot' }),
 		el('div', { className: 'set' }, ...(rows.length ? rows.map(r => row(r.name, el('span', { className: 'amount small', textContent: dollars(r.usage.cost) }),
 			[`${r.usage.requests.toLocaleString()} requests`, `${Math.round(r.usage.runtimeMs / 360_000) / 10} h computer`, r.usage.models[0]?.name].filter(Boolean).join(' · ')))
-			: [row('No bot used Amp this week')])),
+			: [row('No bot used Amp since Monday')])),
+		el('h5', { textContent: 'Credits and plan' }),
+		el('div', { className: 'set' },
+			row('Credits', link('Amp settings', true), 'Buy credits and set spending limits in Amp settings.'),
+			row('Plan and billing', link('Manage plan'), 'Manage your plan, payment methods, and invoices in Amp settings')),
 	]
 }
 
