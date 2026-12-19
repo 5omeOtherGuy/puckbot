@@ -22,6 +22,10 @@ type Event = { seq: number; type: string; [key: string]: unknown }
 type Card = { kind: string; id: string; [key: string]: unknown }
 type Closed = { card: Card; result: string; at: string }
 
+if (!process.env.AMP_THREADS_TOKEN) {
+	console.error('Set AMP_THREADS_TOKEN to an Amp personal access token for your whole account with only threads:write, threads.meta:read, threads.meta:write and threads.contents:read. See README.md.')
+	process.exit(1)
+}
 const port = Number(process.env.PUCKBOT_PORT ?? 8796)
 const release = Bun.spawnSync(['git', 'rev-parse', '--short', 'HEAD'], { cwd: import.meta.dir }).stdout.toString().trim()
 let updateCheck: Promise<string | null> | undefined
