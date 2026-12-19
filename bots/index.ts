@@ -355,9 +355,11 @@ export default async function bots(amp: PluginAPI) {
 				using db = open(thread.id)
 				if (!profile(db)) return
 				const tracked = db.query("SELECT 1 FROM tasks WHERE worker=? AND status IN ('unstarted','started','review')")
+				const contact = db.query('SELECT 1 FROM roster WHERE thread=? OR (thread IS NULL AND name=?)')
 				const { refused } = await tidyJobs(ctx.tools, thread.id, {
 					archive, memory: jobChecks,
 					openTask: job => !!tracked.get(job),
+					isBot: job => !!contact.get(job.id, job.title ?? ''),
 					transcript: async job => JSON.parse((await promisify(execFile)('amp', ['threads', 'export', job], { maxBuffer: 256 * 1024 * 1024 })).stdout),
 				})
 				if (refused.length) await amp.threads.get(thread.id).appendUserMessage({ type: 'user-message', content: refusalNotice(refused) })

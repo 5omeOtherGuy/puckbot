@@ -2040,8 +2040,9 @@ test('a bot strips its label from helper jobs and archives only finished jobs th
 	const labelled = new Set<string>([job(1), job(4), job(8)])
 	const archived: string[] = []
 	h.connector.set('amp.find_thread', ({ query }) => {
-		expect(String(query)).toStartWith(`parent:${alpha} `)
-		const ids = String(query).includes('label:bot') ? [...labelled] : Object.keys(jobs).filter(id => !archived.includes(id))
+		const label = String(query).includes('label:bot')
+		if (!label) expect(String(query)).toStartWith(`parent:${alpha} `)
+		const ids = label ? [...labelled] : Object.keys(jobs).filter(id => !archived.includes(id))
 		// The owner nested job 8 under the bot himself, so it has no thread origin.
 		return { threads: ids.map(id => ({ id, updatedAt: ago(jobs[id as ThreadID].days), ...(id === job(8) ? {} : { origin: { kind: 'thread', sourceThreadID: alpha } }) })) }
 	})
@@ -2082,4 +2083,35 @@ test('a bot strips its label from helper jobs and archives only finished jobs th
 	off.connector.set('amp.find_thread', ({ query }) => ({ threads: String(query).includes('label:bot') ? [] : [{ id: job(1), updatedAt: ago(30), origin: { kind: 'thread', sourceThreadID: alpha } }] }))
 	off.connector.set('amp.update_thread', () => { throw new Error('Unexpected archive') })
 	await off.finish(alpha, 1)
+})
+
+test('a bot strips its label from top-level helper jobs but keeps it on bots it created', async () => {
+	const job = (n: number) => `T-5000000${n}-5555-4555-8555-555555555555` as ThreadID
+	const h = await host()
+	await h.call(alpha, 'bot_profile', profile)
+	await h.call(alpha, 'bot_roster', { action: 'link', name: 'Linked', thread: job(3) })
+	await h.call(alpha, 'bot_roster', { action: 'reserve', name: 'Planner', instructions: 'Plan the next issue.' })
+	const started = { kind: 'thread', sourceThreadID: alpha }
+	// Like Amp, parent: lists only nested children. Top-level threads started with create_thread carry only an origin.
+	const threads = [
+		{ id: job(1), title: 'Top-level helper', origin: started },
+		{ id: job(2), title: 'Nested helper', origin: started, parent: alpha },
+		{ id: job(3), title: 'Linked', origin: started },
+		{ id: job(4), title: 'Planner', origin: started },
+		{ id: job(5), title: 'Other bot helper', origin: { kind: 'thread', sourceThreadID: beta } },
+		{ id: job(6), title: 'Owner nested', parent: alpha },
+	]
+	const labelled = new Set<string>(threads.map(t => t.id))
+	h.connector.set('amp.find_thread', ({ query }) => {
+		const q = String(query)
+		const parent = /parent:(\S+)/.exec(q)?.[1]
+		return { threads: threads.filter(t => (!parent || t.parent === parent) && (!q.includes('label:bot') || labelled.has(t.id)))
+			.map(({ parent: _, ...t }) => ({ ...t, updatedAt: new Date().toISOString() })) }
+	})
+	h.connector.set('amp.update_thread', args => {
+		if (args.labels) labelled.delete(String(args.thread))
+		return {}
+	})
+	await h.finish(alpha, 1)
+	expect([...labelled].sort()).toEqual([job(3), job(4), job(5), job(6)])
 })
