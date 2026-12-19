@@ -71,3 +71,56 @@ export function text(provider: string, json: unknown) {
 }
 
 export const ready = () => Object.keys(providers).filter(name => providers[name].ready)
+
+// Live dictation: the page streams 24 kHz mono PCM16 and gets words back while you speak. Only
+// OpenAI offers it here, through a transcription session of gpt-live-transcribe. The page's
+// socket ends with the text "stop", which commits the audio; the final transcript then closes it.
+export const live = () => providers.openai.ready
+type Page = { send(text: string): void; close(): void }
+export function listen(page: Page) {
+	const base = strip(env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1').replace(/^http/, 'ws')
+	const upstream = new WebSocket(`${base}/realtime?intent=transcription`, { headers: { authorization: `Bearer ${env.OPENAI_API_KEY}` } } as unknown as string[])
+	// Audio waits until the session has its format, so none of it is read as the default.
+	let ready = false
+	const waiting: string[] = []
+	const send = (event: object) => {
+		const json = JSON.stringify(event)
+		if (ready && upstream.readyState === WebSocket.OPEN) upstream.send(json)
+		else waiting.push(json)
+	}
+	// Ending closes OpenAI's socket too, whose close event then must not count as a failure.
+	let over = false
+	const end = (error?: string) => {
+		if (over) return
+		over = true
+		if (error) {
+			console.error(`live dictation failed: ${error}`)
+			page.send(JSON.stringify({ error: 'failed' }))
+		}
+		page.close()
+		if (upstream.readyState <= WebSocket.OPEN) upstream.close()
+	}
+	upstream.onopen = () => upstream.send(JSON.stringify({ type: 'session.update', session: { type: 'transcription', audio: { input: {
+		format: { type: 'audio/pcm', rate: 24000 },
+		transcription: { model: 'gpt-live-transcribe', delay: 'low', prompt: CLEAN, ...(languages.length ? { languages } : {}) },
+		turn_detection: null,
+	} } } }))
+	upstream.onmessage = message => {
+		const event = JSON.parse(String(message.data)) as { type: string; delta?: string; transcript?: string; error?: { code?: string } }
+		if (event.type === 'session.updated') {
+			ready = true
+			for (const json of waiting.splice(0)) upstream.send(json)
+		} else if (event.type === 'conversation.item.input_audio_transcription.delta') page.send(JSON.stringify({ delta: event.delta ?? '' }))
+		else if (event.type === 'conversation.item.input_audio_transcription.completed') {
+			page.send(JSON.stringify({ text: (event.transcript ?? '').replace(/\s+/g, ' ').trim() }))
+			end()
+		} else if (event.type === 'error' || event.type === 'conversation.item.input_audio_transcription.failed') end(`OpenAI sent ${event.type} ${event.error?.code ?? ''}`.trim())
+	}
+	upstream.onerror = () => end('could not reach OpenAI')
+	upstream.onclose = event => end(event.code === 1000 ? undefined : `OpenAI closed the session (${event.code})`)
+	return {
+		audio: (pcm: Uint8Array) => send({ type: 'input_audio_buffer.append', audio: Buffer.from(pcm).toString('base64') }),
+		stop: () => send({ type: 'input_audio_buffer.commit' }),
+		close: () => { over = true; if (upstream.readyState <= WebSocket.OPEN) upstream.close() },
+	}
+}

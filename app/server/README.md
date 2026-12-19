@@ -38,12 +38,14 @@ Settings › General › Dictation picks who turns speech into text, on each dev
 | Provider | Languages | Where the audio goes | Cost |
 | --- | --- | --- | --- |
 | Browser | One at a time, set in Settings | Chrome sends it to Google; Firefox can't dictate | Free |
-| OpenAI `gpt-transcribe` | Any, also switching mid-recording | OpenAI | Billed by length |
+| OpenAI `gpt-live-transcribe`, live | Any, also switching mid-recording | OpenAI | Billed by length |
 | Deepgram Nova-3, `language=multi` | 55, also switching mid-sentence | Deepgram | Billed by length |
 | ElevenLabs Scribe v3 | 90+ | ElevenLabs | Billed by length |
 | Whisper (whisper.cpp) | Any, switching between sentences | Stays on this computer | Free, needs a GPU to be quick |
 
-For the server providers, the page records you and `POST /api/transcribe?provider=<name>` passes the recording on with the key, which never reaches the browser or the log. OpenAI gets a prompt asking for text without filler words such as "um" or "ähm", ElevenLabs gets `no_verbatim`, and Deepgram leaves filler words out by default. Use keys from separate projects with a monthly budget.
+OpenAI writes the words into the message box while you speak. The page streams the microphone as 24 kHz PCM over a WebSocket to `GET /api/listen`, which accepts only sockets opened by PuckBot's own page and passes the audio to an OpenAI realtime transcription session with the key. Tapping the microphone again commits the audio, and the final transcript replaces the words typed so far. The session gets the languages from `PUCKBOT_DICTATION_LANGUAGES` and a prompt asking for text without filler words such as "um" or "ähm", as does OpenAI file dictation.
+
+For the other server providers, the page records you and `POST /api/transcribe?provider=<name>` passes the recording on with the key, which never reaches the browser or the log. ElevenLabs gets `no_verbatim`, and Deepgram leaves filler words out by default. Use keys from separate projects with a monthly budget.
 
 Whisper picks one language per request, so for Whisper the page cuts the recording at pauses of half a second or more and sends each piece as 16 kHz WAV, without the pieces that hold no speech. To set it up, build `whisper-server` from whisper.cpp (with CUDA if the computer has an NVIDIA GPU), download a multilingual model such as `ggml-large-v3-turbo-q5_0.bin`, and run:
 

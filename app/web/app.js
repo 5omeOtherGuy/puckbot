@@ -1198,6 +1198,7 @@ async function refreshBots() {
 	const [response, saved] = await Promise.all([fetch('/api/'), fetch('/api/sections').catch(() => null)])
 	state.release = response.headers.get('x-puckbot-version') ?? ''
 	state.voices = (response.headers.get('x-puckbot-dictation') ?? '').split(',').filter(Boolean)
+	state.live = response.headers.get('x-puckbot-live') ?? ''
 	showDictate()
 	const list = await response.json()
 	if (saved?.ok && !savingSections) sections = await saved.json()
@@ -1805,7 +1806,7 @@ $('input').onkeydown = e => {
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition
 const VOICES = {
 	browser: ['Browser', "Your browser's speech service hears one language at a time. Chrome sends the audio to Google"],
-	openai: ['OpenAI', 'OpenAI turns the audio into text in any language, also when you switch'],
+	openai: ['OpenAI', 'OpenAI writes what you say as you speak, in any language, also when you switch'],
 	deepgram: ['Deepgram', 'Deepgram turns the audio into text in any language, also when you switch'],
 	elevenlabs: ['ElevenLabs', 'ElevenLabs turns the audio into text in any language'],
 	whisper: ['Whisper on your PuckBot computer', 'The audio stays on your PuckBot computer. Switch languages between sentences'],
@@ -1836,6 +1837,7 @@ function dictate(on) {
 	heard(null)
 	$('composer').classList.add('listening')
 	$('input').focus()
+	if (voice() === state.live) return stream()
 	if (voice() !== 'browser') return record(voice())
 	const input = $('input')
 	const before = input.value && !/\s$/.test(input.value) ? `${input.value} ` : input.value
@@ -1847,6 +1849,64 @@ function dictate(on) {
 	hearing.onerror = e => { if (HEARD[e.error]) heard(HEARD[e.error]) }
 	hearing.onend = () => { hearing = null; held = false; $('composer').classList.remove('listening') }
 	hearing.start()
+}
+// Live dictation: streams the microphone as 24 kHz mono PCM16 over a socket to the server, which
+// passes it to the provider, and types each word as it comes back. Stopping sends "stop"; the final
+// transcript then replaces the words typed so far.
+function stream() {
+	const input = $('input')
+	const before = input.value && !/\s$/.test(input.value) ? `${input.value} ` : input.value
+	// Made inside the tap, so phones let it play; Safari may ignore the rate, so audio is resampled.
+	const context = new AudioContext({ sampleRate: 24000 })
+	context.resume()
+	let socket, media, node, stopped = false, finished = false, words = ''
+	const started = Date.now()
+	const show = text => { input.value = before + text.trimStart(); input.oninput() }
+	const quiet = () => { node?.disconnect(); media?.getTracks().forEach(track => track.stop()); if (context.state !== 'closed') context.close() }
+	const done = why => {
+		if (finished) return
+		finished = true
+		quiet()
+		heard(why ?? null)
+		if (socket?.readyState === WebSocket.OPEN) socket.close()
+		hearing = null; held = false
+		$('composer').classList.remove('listening', 'transcribing')
+	}
+	hearing = { stop: () => {
+		if (stopped) return
+		stopped = true
+		quiet()
+		if (Date.now() - started < 500 || socket?.readyState !== WebSocket.OPEN) return done(words ? HEARD.failed : null)
+		socket.send('stop')
+		$('composer').classList.replace('listening', 'transcribing')
+		heard('Finishing', true)
+		setTimeout(() => done(HEARD.failed), 30_000)
+	} }
+	heard('Listening', true)
+	navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+		media = stream
+		if (stopped) return quiet()
+		socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/listen?provider=${state.live}`)
+		socket.onmessage = message => {
+			const data = JSON.parse(message.data)
+			if (data.error) return done(HEARD.failed)
+			if (typeof data.delta === 'string') { words += data.delta; show(words) }
+			if (typeof data.text === 'string') { show(data.text); done() }
+		}
+		socket.onclose = () => { if (!finished) done(stopped && !words ? null : HEARD.failed) }
+		const source = context.createMediaStreamSource(stream)
+		node = context.createScriptProcessor(4096, 1, 1)
+		const step = context.sampleRate / 24000
+		node.onaudioprocess = e => {
+			if (socket.readyState !== WebSocket.OPEN) return
+			const samples = e.inputBuffer.getChannelData(0)
+			const pcm = new Int16Array(Math.floor(samples.length / step))
+			for (let i = 0; i < pcm.length; i++) pcm[i] = Math.max(-1, Math.min(1, samples[Math.floor(i * step)])) * 0x7fff
+			socket.send(pcm.buffer)
+		}
+		source.connect(node)
+		node.connect(context.destination)
+	}, error => done(HEARD[error?.name === 'NotAllowedError' ? 'not-allowed' : 'audio-capture']))
 }
 // Records until you stop, then sends the recording to the server and types the text it returns.
 // Taps shorter than half a second send nothing.
@@ -1880,6 +1940,7 @@ function record(provider) {
 		}
 		recorder.start()
 		started = Date.now()
+		heard('Listening', true)
 		if (stopped) recorder.stop()
 	}, error => { heard(HEARD[error?.name === 'NotAllowedError' ? 'not-allowed' : 'audio-capture']); done() })
 }

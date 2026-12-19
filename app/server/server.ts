@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { plugins, servers, skills, tools, type Apps, type Tool } from './apps.ts'
 import { total, usage, week, type Usage } from './usage.ts'
 import { Backup } from './details.ts'
-import { providers, ready as readyDictation, text as dictationText } from './dictation.ts'
+import { listen, live, providers, ready as readyDictation, text as dictationText } from './dictation.ts'
 import { EDIT, SETUP, parse, ROUTINE_EDIT, shown, type Message } from './history.ts'
 import { version } from './package.json'
 import { availableUpdate } from './releases.ts'
@@ -582,11 +582,22 @@ function sse(channel: BotChannel, since: number, signal: AbortSignal) {
 	)
 }
 
-Bun.serve({
+type Listener = ReturnType<typeof listen>
+Bun.serve<{ listener?: Listener }>({
 	hostname: '127.0.0.1',
 	port,
 	idleTimeout: 0,
-	async fetch(req) {
+	// Live dictation (dictation.ts): binary messages are audio, the text "stop" ends it.
+	websocket: {
+		idleTimeout: 120,
+		open(ws) { ws.data.listener = listen({ send: text => ws.send(text), close: () => ws.close() }) },
+		message(ws, message) {
+			if (typeof message === 'string') { if (message === 'stop') ws.data.listener?.stop() }
+			else ws.data.listener?.audio(message)
+		},
+		close(ws) { ws.data.listener?.close() },
+	},
+	async fetch(req, server) {
 		if (!trusted(req)) return new Response('forbidden', { status: 403 })
 		const url = new URL(req.url)
 		const [, api, botId, action] = url.pathname.split('/')
@@ -611,7 +622,19 @@ Bun.serve({
 				return new Response('GitHub unavailable', { status: 503 })
 			}
 		}
-		if (!botId) return Response.json([...channels.values()].map(channel => channel.summary()), { headers: { 'x-puckbot-release': release, 'x-puckbot-version': version, 'x-puckbot-dictation': readyDictation().join(',') } })
+		if (!botId) return Response.json([...channels.values()].map(channel => channel.summary()), { headers: { 'x-puckbot-release': release, 'x-puckbot-version': version, 'x-puckbot-dictation': readyDictation().join(','), 'x-puckbot-live': live() ? 'openai' : '' } })
+		// A page on another site can open a socket with the owner's cookies and Tailscale identity,
+		// so the socket must come from this page's own address.
+		if (botId === 'listen' && req.method === 'GET') {
+			if (!live()) return new Response('live dictation is not set up', { status: 404 })
+			const origin = req.headers.get('origin') ?? ''
+			const hosts = [req.headers.get('host'), req.headers.get('x-forwarded-host')].filter(Boolean)
+			if (!hosts.some(host => origin === `https://${host}` || origin === `http://${host}`)) {
+				console.error(`live dictation refused a socket from another address`)
+				return new Response('forbidden', { status: 403 })
+			}
+			return server.upgrade(req, { data: {} }) ? undefined : new Response('expected a WebSocket', { status: 400 })
+		}
 		if (botId === 'transcribe' && req.method === 'POST') return transcribe(req, url.searchParams.get('provider') ?? '')
 		if (botId === 'usage' && req.method === 'GET') {
 			await readUsage(url.searchParams.has('fresh') ? 30_000 : 10 * 60_000)
