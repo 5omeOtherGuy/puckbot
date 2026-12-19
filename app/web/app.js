@@ -1319,8 +1319,11 @@ function accountMenu(event) {
 
 // Settings, with Grok Bot's six tabs. v1 fills General and Bot; the rest say what comes later.
 // General settings belong to this device, as in Grok Bot; the Bot tab changes the bot itself.
-const settings = Object.assign({ theme: '', accent: 'bot', ctrlEnter: false, spell: true }, JSON.parse(localStorage.puckbotSettings || '{}'))
+const settings = Object.assign({ theme: '', accent: 'bot', ctrlEnter: false, spell: true, dictation: '' }, JSON.parse(localStorage.puckbotSettings || '{}'))
 delete settings.zone
+const DICTATION = [['', `Browser language (${new Intl.DisplayNames([navigator.language], { type: 'language' }).of(navigator.language)})`],
+	...[['de-DE', 'Deutsch'], ['en-US', 'English (US)'], ['en-GB', 'English (UK)'], ['es-ES', 'Español'], ['fr-FR', 'Français'], ['it-IT', 'Italiano'],
+		['nl-NL', 'Nederlands'], ['pl-PL', 'Polski'], ['pt-BR', 'Português (Brasil)'], ['tr-TR', 'Türkçe']]]
 function save() { localStorage.puckbotSettings = JSON.stringify(settings); applySettings() }
 function applySettings() {
 	document.documentElement.style.colorScheme = settings.theme
@@ -1554,7 +1557,10 @@ function renderSettings() {
 			el('div', { className: 'set' },
 				toggle('Check spelling while typing', settings.spell, v => { settings.spell = v; save(); renderSettings() }),
 				toggle(['Send message with', ...keys('Ctrl', 'Enter')], settings.ctrlEnter, v => { settings.ctrlEnter = v; save(); renderSettings() }, 'Send message with Ctrl+Enter'),
-				select_('Microphone', '', [['', 'System default']], () => {}, { disabled: true })),
+				select_('Microphone', '', [['', 'System default']], () => {}, { disabled: true }),
+				// The speech service hears one language at a time, so dictation needs to be told which.
+				select_('Dictation language', settings.dictation, DICTATION, v => { settings.dictation = v; save() },
+					{ disabled: !(window.SpeechRecognition || window.webkitSpeechRecognition), sub: 'Dictation understands only this language' })),
 			el('h5', { textContent: 'Updates' }),
 			updates(),
 		],
@@ -1797,12 +1803,13 @@ const HEARD = {
 	'not-allowed': "Microphone access is blocked. Allow it in your browser's site settings and try again.",
 	'service-not-allowed': "Your browser's speech service is turned off. Turn it on and try again.",
 	network: "Your browser's speech service can't be reached. Try again later.",
+	'language-not-supported': "Your browser can't dictate in this language. Pick another in Settings › General.",
 }
 function dictate(on) {
 	if (!on || hearing) return void hearing?.stop()
 	const input = $('input')
 	const before = input.value && !/\s$/.test(input.value) ? `${input.value} ` : input.value
-	hearing = Object.assign(new Speech(), { continuous: true, interimResults: true, lang: navigator.language })
+	hearing = Object.assign(new Speech(), { continuous: true, interimResults: true, lang: settings.dictation || navigator.language })
 	hearing.onresult = e => {
 		input.value = before + [...e.results].map(r => r[0].transcript).join('').trimStart()
 		input.oninput()
