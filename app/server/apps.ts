@@ -48,16 +48,22 @@ export function plugins(text: string): Plugin[] {
 	return list
 }
 
-// `amp skill list --json`: plugin skills are named "plugin:skill" and join their plugin.
+// `amp skill list --json`: plugin skills are named "plugin:skill" and join their plugin. A skill
+// pack checked out in a skills folder (`.../skills/pstack/skills/arena`) lists each skill as the
+// owner's own; when a plugin has the pack's name, those skills join that plugin instead.
 export function skills(json: string, list: Plugin[]) {
-	const rows = (JSON.parse(json) as { skills?: { name: string; description?: string; source?: string }[] }).skills ?? []
+	const rows = (JSON.parse(json) as { skills?: { name: string; description?: string; source?: string; baseDir?: string }[] }).skills ?? []
 	const mine: Skill[] = []
 	const official: Skill[] = []
+	const join = (plugin: Plugin, skill: Skill) => { if (!plugin.skills.some(k => k.name === skill.name)) plugin.skills.push(skill) }
 	for (const row of rows) {
 		const skill = { name: row.name, description: row.description ?? '' }
 		const [plugin, name] = row.name.includes(':') ? row.name.split(/:(.*)/) : ['', '']
 		const owner = row.source === 'plugin' && list.find(p => p.name === plugin)
-		if (owner) owner.skills.push({ ...skill, name })
+		const pack = /\/skills\/([^/]+)\/skills\/[^/]+\/?$/.exec(row.baseDir ?? '')?.[1]
+		const packOwner = row.source !== 'plugin' && row.source !== 'global-official' && list.find(p => p.name === pack)
+		if (owner) join(owner, { ...skill, name })
+		else if (packOwner) join(packOwner, skill)
 		else if (row.source === 'global-official') official.push(skill)
 		else if (row.source !== 'plugin') mine.push(skill)
 	}
