@@ -35,9 +35,8 @@ function portrait(b, place) {
 }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
-const turning = new Map()
 const front = { x: 0, y: 0 }
-let aimFrame, touchReset
+let turning, aimFrame, touchReset
 
 // All the 263 × 320 portraits share a round body above the legs. Wrap the
 // artwork around it, shortening the far cheek without shrinking the silhouette.
@@ -93,11 +92,14 @@ function facing(x, y, size) {
 
 // Commit to one stiff-legged step. Only reconsider the destination once the
 // other foot lands, even if the pointer has doubled back in the meantime.
-function stepToward(img, pose) {
-	const { x, y, size, foot, target } = pose
+function stepToward(pose) {
+	const { img, x, y, size, foot, target } = pose
 	const dx = target.x - x, dy = target.y - y
 	const distance = Math.hypot(dx, dy)
-	if (target === front && !distance) return void turning.delete(img)
+	if (target === front && !distance) {
+		turning = null
+		return
+	}
 	if (target !== front && distance < 0.18) return
 	const steps = Math.ceil(distance / 0.52)
 	pose.x = steps === 1 ? target.x : x + dx / steps
@@ -117,58 +119,73 @@ function stepToward(img, pose) {
 		{ ...to, ...planted },
 	], foot > 0 ? 300 : 340)
 	pose.step.onfinish = () => {
-		if (turning.get(img) !== pose) return
+		if (turning !== pose) return
 		pose.step = null
-		stepToward(img, pose)
+		stepToward(pose)
 	}
+}
+
+function faceFront() {
+	if (!turning) return
+	turning.target = front
+	if (!turning.step) stepToward(turning)
 }
 
 function restPucks() {
 	cancelAnimationFrame(aimFrame)
 	clearTimeout(touchReset)
-	for (const [img, pose] of turning) {
-		pose.step?.cancel()
-		img.style.transform = ''
-		img.style.objectPosition = ''
+	if (!turning) return
+	turning.step?.cancel()
+	turning.img.style.transform = ''
+	turning.img.style.objectPosition = ''
+	turning = null
+}
+
+// Keep the current Puck through small gaps, or pick the nearest in open space.
+function nearbyPortrait(e) {
+	let nearest, best = Infinity
+	for (const frame of document.querySelectorAll('.portrait')) {
+		const { left, top, width, height } = frame.getBoundingClientRect()
+		if (!width || top + height < 0 || top > innerHeight) continue
+		const distance = Math.hypot(e.clientX - left - width / 2, e.clientY - top - height * 0.4)
+		if (turning?.img === frame.firstChild && distance <= width + 115) return frame
+		if (distance <= width + 75 && distance < best) {
+			nearest = frame
+			best = distance
+		}
 	}
-	turning.clear()
+	return nearest
 }
 
 function followPointer(e) {
 	if (reducedMotion.matches || !e.isPrimary) return
 	const touch = e.pointerType === 'touch'
-	const openingChat = touch && e.target.closest('#home, #roster .row')
+	const row = e.target.closest('#home, #roster .row, #pill, .profile')
+	const openingChat = touch && row?.matches('#home, .row')
 	cancelAnimationFrame(aimFrame)
 	clearTimeout(touchReset)
 	aimFrame = requestAnimationFrame(() => {
-		// Measure the still frames before moving any images.
-		for (const pose of turning.values()) pose.target = front
-		for (const frame of document.querySelectorAll('.portrait')) {
-			const { left, top, width, height } = frame.getBoundingClientRect()
-			if (!width || top + height < 0 || top > innerHeight) continue
-			const dx = e.clientX - left - width / 2, dy = e.clientY - top - height * 0.4
-			const distance = Math.hypot(dx, dy)
-			let img = frame.firstChild
-			// A tap can replace the whole roster with the chat before this frame.
-			const greeting = openingChat && frame.parentElement === $('pill')
-			if (!greeting && distance > width + (turning.has(img) ? 115 : 75)) continue
+		// On phones the tap replaces the roster with the chat before this frame.
+		const owner = openingChat && $('pill').offsetWidth ? $('pill') : row
+		const frame = owner?.querySelector('.portrait') ?? e.target.closest('.portrait') ?? nearbyPortrait(e)
+		if (!frame) return faceFront()
+		const { left, top, width, height } = frame.getBoundingClientRect()
+		if (!width) return faceFront()
+		const dx = e.clientX - left - width / 2, dy = e.clientY - top - height * 0.4
+		let img = frame.firstChild
+		if (turning?.img !== img) {
+			restPucks()
 			if (img instanceof HTMLImageElement) {
-				if (!img.naturalWidth) continue
+				if (!img.naturalWidth) return
 				img = turnSheet(img, width)
 			}
-			const pose = turning.get(img) ?? { ...front, foot: dx < 0 ? -1 : 1 }
-			const scale = Math.max(distance, width * 0.65)
-			pose.target = { x: dx / scale, y: dy / scale }
-			pose.size = width
-			turning.set(img, pose)
+			turning = { img, ...front, foot: dx < 0 ? -1 : 1 }
 		}
-		for (const [img, pose] of turning) if (!pose.step) stepToward(img, pose)
-		if (touch && turning.size) touchReset = setTimeout(() => {
-			for (const [img, pose] of turning) {
-				pose.target = front
-				if (!pose.step) stepToward(img, pose)
-			}
-		}, 950)
+		const scale = Math.max(Math.hypot(dx, dy), width * 0.65)
+		turning.target = { x: dx / scale, y: dy / scale }
+		turning.size = width
+		if (!turning.step) stepToward(turning)
+		if (touch) touchReset = setTimeout(faceFront, 950)
 	})
 }
 document.addEventListener('pointermove', e => { if (e.pointerType !== 'touch') followPointer(e) })
