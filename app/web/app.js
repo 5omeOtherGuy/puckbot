@@ -26,6 +26,107 @@ function el(tag, props = {}, ...children) {
 	return node
 }
 
+// Keep the same Puck mid-step when the sidebar polls or a reply redraws the chat.
+const portraits = new WeakMap()
+function portrait(b, place) {
+	const look = puckFor(b)
+	if (portraits.get(b)?.look !== look) portraits.set(b, { look })
+	return portraits.get(b)[place] ??= el('span', { className: 'portrait' }, puck(b))
+}
+
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+const turning = new Map()
+const front = { x: 0, y: 0 }
+let aimFrame, touchReset
+
+function facing(x, y, size) {
+	return `translate(${x * 7}%, ${y * 7}%) rotate(${x * 7}deg) perspective(${size * 1.25}px) rotateX(${-y * 22}deg) rotateY(${x * 47}deg)`
+}
+
+// Commit to one stiff-legged step. Only reconsider the destination once the
+// other foot lands, even if the pointer has doubled back in the meantime.
+function stepToward(img, pose) {
+	const { x, y, size, foot, target } = pose
+	const dx = target.x - x, dy = target.y - y
+	const distance = Math.hypot(dx, dy)
+	if (target === front && !distance) return void turning.delete(img)
+	if (target !== front && distance < 0.18) return
+	const steps = Math.ceil(distance / 0.52)
+	pose.x = steps === 1 ? target.x : x + dx / steps
+	pose.y = steps === 1 ? target.y : y + dy / steps
+	pose.foot = -foot
+	const from = facing(x, y, size), to = facing(pose.x, pose.y, size)
+	const lifted = { rotate: `${foot * 10}deg`, translate: `${foot * 10}% -3%` }
+	const planted = { rotate: '0deg', translate: '0 0' }
+	img.style.transform = pose.x || pose.y ? to : ''
+	pose.step = img.animate([
+		{ transform: from, ...planted, easing: 'ease-out' },
+		{ transform: from, ...lifted, offset: 0.32 },
+		{ transform: to, ...lifted, offset: 0.58, easing: 'ease-in' },
+		{ transform: to, ...planted, offset: 0.83 },
+		{ transform: to, ...planted },
+	], foot > 0 ? 300 : 340)
+	pose.step.onfinish = () => {
+		if (turning.get(img) !== pose) return
+		pose.step = null
+		stepToward(img, pose)
+	}
+}
+
+function restPucks() {
+	cancelAnimationFrame(aimFrame)
+	clearTimeout(touchReset)
+	for (const [img, pose] of turning) {
+		pose.step?.cancel()
+		img.style.transform = ''
+	}
+	turning.clear()
+}
+
+function followPointer(e) {
+	if (reducedMotion.matches || !e.isPrimary) return
+	const touch = e.pointerType === 'touch'
+	const openingChat = touch && e.target.closest('#home, #roster .row')
+	cancelAnimationFrame(aimFrame)
+	clearTimeout(touchReset)
+	aimFrame = requestAnimationFrame(() => {
+		// Measure the still frames before moving any images.
+		for (const pose of turning.values()) pose.target = front
+		for (const frame of document.querySelectorAll('.portrait')) {
+			const { left, top, width, height } = frame.getBoundingClientRect()
+			if (!width || top + height < 0 || top > innerHeight) continue
+			const dx = e.clientX - left - width / 2, dy = e.clientY - top - height * 0.4
+			const distance = Math.hypot(dx, dy)
+			const img = frame.firstChild
+			// A tap can replace the whole roster with the chat before this frame.
+			const greeting = openingChat && frame.parentElement === $('pill')
+			if (!greeting && distance > width + (turning.has(img) ? 115 : 75)) continue
+			const pose = turning.get(img) ?? { ...front, foot: dx < 0 ? -1 : 1 }
+			const scale = Math.max(distance, width * 0.65)
+			pose.target = { x: dx / scale, y: dy / scale }
+			pose.size = width
+			turning.set(img, pose)
+		}
+		for (const [img, pose] of turning) if (!pose.step) stepToward(img, pose)
+		if (touch && turning.size) touchReset = setTimeout(() => {
+			for (const [img, pose] of turning) {
+				pose.target = front
+				if (!pose.step) stepToward(img, pose)
+			}
+		}, 950)
+	})
+}
+document.addEventListener('pointermove', e => { if (e.pointerType !== 'touch') followPointer(e) })
+document.addEventListener('pointerup', e => { if (e.pointerType === 'touch') followPointer(e) })
+document.documentElement.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') restPucks() })
+document.addEventListener('pointercancel', restPucks)
+$('roster').addEventListener('scroll', restPucks)
+$('details').addEventListener('scroll', restPucks)
+$('manage').addEventListener('scroll', restPucks)
+window.addEventListener('resize', restPucks)
+window.addEventListener('blur', restPucks)
+reducedMotion.addEventListener('change', restPucks)
+
 // A small Markdown renderer for bot replies. Everything is escaped first; links must be http(s).
 function md(source) {
 	const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -89,14 +190,14 @@ function renderSidebar() {
 	const { home, pinned, listed, groups } = layout()
 	$('home').hidden = !home
 	if (!home) return void $('roster').replaceChildren()
-	$('home').replaceChildren(puck(home), el('span', { textContent: home.name }))
+	$('home').replaceChildren(portrait(home, 'sidebar'), el('span', { textContent: home.name }))
 	$('home').toggleAttribute('aria-current', state.open === home.id)
 	$('home').onclick = () => select(home.id)
 	$('home').oncontextmenu = e => menu(e, home)
 	const dot = b => (unread(b) || b.cards) && state.open !== b.id ? el('i', { className: 'dot', ariaLabel: b.cards ? 'Needs your decision' : 'Unread' }) : null
 	// Pinned bots sit beside home as large Pucks; hovering one shows its name and latest message.
 	$('top').replaceChildren($('home'), ...pinned.map(b => {
-		const tile = el('button', { className: 'home', onclick: () => { $('peek').hidden = true; select(b.id) }, oncontextmenu: e => menu(e, b) }, puck(b), el('span', { textContent: b.name }), dot(b))
+		const tile = el('button', { className: 'home', onclick: () => { $('peek').hidden = true; select(b.id) }, oncontextmenu: e => menu(e, b) }, portrait(b, 'pinned'), el('span', { textContent: b.name }), dot(b))
 		tile.toggleAttribute('aria-current', state.open === b.id)
 		tile.onmouseenter = () => {
 			const box = tile.getBoundingClientRect()
@@ -116,7 +217,7 @@ function renderSidebar() {
 	const row = (b, id) => {
 		const button = el('button', { className: 'row', title: b.name, onclick: () => select(b.id), oncontextmenu: e => menu(e, b),
 			draggable: id !== undefined, ondragstart: e => { dragging = b.id; e.dataTransfer.setData('text/plain', b.name) }, ondragend: () => { dragging = undefined } },
-			puck(b), el('div', {}, el('b', { textContent: b.name }), el('span', { textContent: b.preview.split('\n')[0].replace(/[*`#]/g, '') })), dot(b))
+			portrait(b, 'sidebar'), el('div', {}, el('b', { textContent: b.name }), el('span', { textContent: b.preview.split('\n')[0].replace(/[*`#]/g, '') })), dot(b))
 		button.toggleAttribute('aria-current', state.open === b.id)
 		return el('li', id === undefined ? {} : drop(id), button)
 	}
@@ -416,7 +517,7 @@ function renderChat() {
 	// With no bots, phones show the welcome screen in place of the empty list.
 	if (!b) { document.body.classList.add('open'); return void welcome() }
 	document.documentElement.style.setProperty('--bot', settings.accent === 'black' ? 'light-dark(#1c1c1c, #f5f5f5)' : ACCENTS[puckFor(b)])
-	$('pill').replaceChildren(puck(b), b.name)
+	$('pill').replaceChildren(portrait(b, 'chat'), b.name)
 	$('input').placeholder = `Message ${b.name}`
 	const chat = chats[b.id]
 	const scroll = $('scroll')
@@ -544,7 +645,7 @@ function renderDetails() {
 	const tabButton = name => el('button', { textContent: name, role: 'tab', ariaSelected: String(tab === name), onclick: () => { state.tab = name; renderDetails() } })
 	const item = (title, sub, ...rest) => el('div', { className: 'item' }, el('div', {}, title, sub ? el('small', { textContent: sub }) : null), ...rest)
 	const when = at => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
-	const head = el('div', { className: 'profile' }, puck(b),
+	const head = el('div', { className: 'profile' }, portrait(b, 'profile'),
 		el('h2', {}, b.name, el('button', { className: 'round edit-name', ariaLabel: 'Edit name and label', title: 'Edit name and label', disabled: !d || !!data?.saving, onclick: () => startEdit(b) }, svg('M4 20h4L19 9l-4-4L4 16z'))),
 		d?.title ? el('span', { className: 'label', textContent: d.title }) : null,
 		data?.saving ? el('span', { className: 'label thinking', textContent: `${b.name} is saving the change` }) : null,
@@ -880,7 +981,7 @@ function renderManage() {
 			el('button', { className: 'round shut', ariaLabel: 'Close', title: 'Close', onclick: closeManage }, svg('M6 6l12 12M18 6 6 18'))),
 		el('div', { className: 'banner' }),
 		el('div', { className: 'body' },
-			puck(b, 'big'),
+			portrait(b, 'manage'),
 			el('h1', { textContent: b.name }),
 			description,
 			el('p', { className: 'private' }, svg('M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z'), 'Private to you'),
