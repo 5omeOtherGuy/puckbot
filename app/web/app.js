@@ -916,9 +916,10 @@ const changelog = `${project}/blob/main/CHANGELOG.md`
 function accountMenu(event) {
 	event.stopPropagation()
 	if (!$('menu').hidden) return closeMenu()
+	if (!usageData) loadUsage()
 	const box = $('account').getBoundingClientRect()
 	const menu = showItems([
-		['sub', 'Amp account · usage in Amp settings'],
+		['Amp' + (usageData?.bots ? ` · ${dollars(usageData.bots.reduce((n, r) => n + (r.usage?.cost ?? 0), 0))} this week` : ''), 'M4 18a8 8 0 1 1 16 0M12 18l4-5', () => openSettings('Usage')],
 		'-',
 		['Get the iOS App', 'M8 3h8v18H8zM11 18h2', null],
 		['Changelog', 'M6 4h12v16H6zM9 8h6M9 12h6M9 16h4', () => window.open(changelog, '_blank', 'noopener,noreferrer')],
@@ -1011,6 +1012,94 @@ function updates() {
 	}).catch(() => { status.textContent = 'Couldn’t check GitHub. Try again later.' })
 	return el('div', { className: 'set updates' }, row([title, status], link))
 }
+// Settings › Usage: what the bots used this week through Amp, in dollars where Grok Bot shows a
+// share of a weekly limit, which Amp doesn't have. The server reads it at most every ten minutes.
+let usageData
+async function loadUsage(fresh = false) {
+	const response = await fetch(`/api/usage${fresh ? '?fresh' : ''}`).catch(() => null)
+	usageData = response?.ok ? await response.json() : { error: 'The PuckBot server is not reachable.', bots: [], days: [] }
+	if (!$('modal').hidden && tab === 'Usage') renderSettings()
+}
+const dollars = n => `$${n.toFixed(2)}`
+const share = n => `${n >= 10 || n === 0 ? Math.round(n) : n.toFixed(1)}%`
+const day = (iso, opts = { month: 'short', day: 'numeric' }) => new Date(iso).toLocaleDateString([], opts)
+function usagePage() {
+	if (!usageData) { loadUsage(); return [el('p', { className: 'later', textContent: 'Loading usage' })] }
+	if (usageData.error) return [el('p', { className: 'later', textContent: `Couldn't read usage: ${usageData.error}` })]
+	const u = usageData
+	const rows = u.bots.filter(r => r.usage?.cost > 0).sort((a, c) => c.usage.cost - a.usage.cost)
+	const sum = key => u.bots.reduce((n, r) => n + (r.usage?.[key] ?? 0), 0)
+	const cost = sum('cost')
+	const left = Math.max(1, Math.ceil((Date.parse(u.end) - Date.now()) / 86_400_000))
+	const color = r => bot(r.id) ? ACCENTS[puckFor(bot(r.id))] : '#888'
+	const failed = u.bots.filter(r => r.error)
+	const link = (text, primary) => el('a', { className: `pill-button${primary ? ' go' : ''}`, href: AMP_SETTINGS, target: '_blank', rel: 'noopener', textContent: text })
+	const range = `${day(u.start)} – ${day(new Date(Date.parse(u.end) - 1).toISOString())}`
+	// Stacked daily chart: one layer per bot, in the legend's order, across the whole week.
+	const W = innerWidth < 600 ? 400 : 760, H = innerWidth < 600 ? 150 : 170, L = 44, B = 24, T = 8
+	const max = Math.max(...u.days.map((_, i) => rows.reduce((n, r) => n + r.daily[i], 0)), 0.01)
+	const step = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find(n => n * 3 >= max) ?? Math.ceil(max / 3)
+	const top = step * 3
+	const x = i => L + (W - L - 12) * (i + 0.5) / 7
+	const y = v => T + (H - B - T) * (1 - v / top)
+	const ns = 'http://www.w3.org/2000/svg'
+	const sv = (tag, attrs, text) => { const n = document.createElementNS(ns, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text !== undefined) n.textContent = text; return n }
+	const chart = sv('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': 'Cost per day by bot' })
+	for (let k = 0; k <= 3; k++) {
+		chart.append(sv('line', { x1: L, x2: W - 12, y1: y(step * k), y2: y(step * k), class: 'grid' }), sv('text', { x: L - 8, y: y(step * k) + 4, 'text-anchor': 'end' }, `$${step * k}`))
+	}
+	for (let i = 0; i < 7; i++) chart.append(sv('text', { x: x(i), y: H - 6, 'text-anchor': 'middle' }, day(new Date(Date.parse(u.start) + i * 86_400_000 + 43_200_000).toISOString(), W < 760 ? { weekday: 'short' } : undefined)))
+	const base = u.days.map(() => 0)
+	for (const r of rows) {
+		const low = [...base], high = base.map((v, i) => v + r.daily[i])
+		const pts = [...high.map((v, i) => `${x(i)},${y(v)}`), ...low.map((v, i) => `${x(i)},${y(v)}`).reverse()]
+		chart.append(sv('polygon', { points: pts.join(' '), fill: color(r), 'fill-opacity': '0.35' }), sv('polyline', { points: high.map((v, i) => `${x(i)},${y(v)}`).join(' '), stroke: color(r), fill: 'none', 'stroke-width': 2 }))
+		high.forEach((v, i) => { base[i] = v })
+	}
+	const guide = sv('line', { y1: T, y2: H - B, class: 'guide', visibility: 'hidden' })
+	const rings = sv('g', {})
+	chart.append(guide, rings)
+	const tip = el('div', { className: 'tip', hidden: true })
+	const plot = el('div', { className: 'plot' }, chart, tip)
+	plot.onmousemove = e => {
+		const box = chart.getBoundingClientRect()
+		const i = Math.round(((e.clientX - box.left) * W / box.width - L) / ((W - L - 12) / 7) - 0.5)
+		if (i < 0 || i >= u.days.length || !rows.length) return plot.onmouseleave()
+		guide.setAttribute('x1', x(i)); guide.setAttribute('x2', x(i)); guide.setAttribute('visibility', 'visible')
+		let level = 0
+		rings.replaceChildren(...rows.map(r => sv('circle', { cx: x(i), cy: y(level += r.daily[i]), r: 4, class: 'ring', stroke: color(r) })))
+		tip.replaceChildren(el('b', { textContent: day(u.days[i]) }),
+			...rows.map(r => el('div', {}, el('i', { style: `background:${color(r)}` }), el('span', { textContent: r.name }), el('span', { textContent: dollars(r.daily[i]) }))),
+			el('div', { className: 'sum' }, el('span', { textContent: 'Total' }), el('span', { textContent: dollars(rows.reduce((n, r) => n + r.daily[i], 0)) })))
+		tip.hidden = false
+		tip.style.left = `${Math.min(x(i) * box.width / W + 12, box.width - 200)}px`
+	}
+	plot.onmouseleave = () => { tip.hidden = true; guide.setAttribute('visibility', 'hidden'); rings.replaceChildren() }
+	return [
+		el('div', { className: 'set week' }, el('div', {},
+			el('label', {}, 'Weekly usage', el('small', { textContent: `Resets in ${left} ${left === 1 ? 'day' : 'days'}` }),
+				el('small', { textContent: sum('paid') ? `${dollars(sum('paid'))} came from your paid credits.` : 'Your Amp plan covers it, with no paid credits used.' })),
+			el('span', { className: 'amount', textContent: dollars(cost) }))),
+		el('h5', { textContent: 'On-demand usage' }),
+		el('div', { className: 'set' }, row('Credits', link('Amp settings', true), `Paid credits this week: ${dollars(sum('paid'))}. Buy credits and set limits in Amp settings.`)),
+		el('h5', { textContent: 'Manage plan' }),
+		el('div', { className: 'set' }, row('Current plan: Amp', link('Manage plan'), 'Manage plan, payment methods, and invoices in Amp settings')),
+		el('h5', { textContent: 'PuckBot usage' }),
+		el('div', { className: 'set usage' },
+			el('p', { className: 'big', textContent: dollars(cost) }),
+			el('p', { textContent: `of Amp usage by your bots · ${range}` }),
+			el('p', { textContent: `${sum('requests').toLocaleString()} requests and ${Math.round(sum('runtimeMs') / 360_000) / 10} hours of bot computers` }),
+			el('div', { className: 'stack' }, ...rows.map(r => el('span', { style: `flex:${r.usage.cost};background:${color(r)}`, title: r.name }))),
+			el('ul', { className: 'legend' }, ...rows.map(r => el('li', {}, el('span', {}, el('i', { style: `background:${color(r)}` }), r.name), el('b', { textContent: share(100 * r.usage.cost / cost) })))),
+			rows.length ? plot : el('p', { className: 'later', textContent: 'No usage yet this week' }),
+			...failed.map(r => el('p', { className: 'later', textContent: `Couldn't read ${r.name}: ${r.error}` }))),
+		el('h5', { textContent: 'By bot' }),
+		el('div', { className: 'set' }, ...(rows.length ? rows.map(r => row(r.name, el('span', { className: 'amount small', textContent: dollars(r.usage.cost) }),
+			[`${r.usage.requests.toLocaleString()} requests`, `${Math.round(r.usage.runtimeMs / 360_000) / 10} h computer`, r.usage.models[0]?.name].filter(Boolean).join(' · ')))
+			: [row('No bot used Amp this week')])),
+	]
+}
+
 function renderSettings() {
 	const b = bot(state.open)
 	const data = b && info[b.id]
@@ -1035,6 +1124,7 @@ function renderSettings() {
 			el('h5', { textContent: 'Updates' }),
 			updates(),
 		],
+		Usage: usagePage,
 		Bot: () => !b ? [el('p', { className: 'later', textContent: 'Add a bot first.' })] : [
 			el('h5', { textContent: 'Personalization' }),
 			el('div', { className: 'set' },
@@ -1049,7 +1139,6 @@ function renderSettings() {
 	}
 	const later = {
 		Account: 'Your Amp account. Sign-in, profile photo and extra accounts come after v1.',
-		Usage: 'Usage lives in Amp settings for now.',
 		Permissions: 'Approvals arrive as cards in chat. Review mode and custom rules come after v1.',
 		Vault: 'Secrets stay on the computer that runs PuckBot. A vault page comes later.',
 	}

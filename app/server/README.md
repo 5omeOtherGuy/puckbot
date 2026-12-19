@@ -43,6 +43,7 @@ This replaces the Host check with a check of the `Tailscale-User-Login` header. 
 | --- | --- |
 | `GET /api/` | Each bot's ID, name, thread, last preview and reply count. `X-PuckBot-Release` names the running commit and `X-PuckBot-Version` gives the app version |
 | `GET /api/apps` | Connect apps: the owner's remote MCP servers (status, tool count, Amp's reconnect page; never the account label), Amp plugins with their tools, commands and skills, and Amp's and the owner's own skills, read with the Amp CLI at most every five minutes. `?tools=<server id>` lists one server's tools and whether each writes |
+| `GET /api/usage` | Settings › Usage: each bot's Amp usage this week (Monday to Monday in the server's time zone) with cost, paid and covered credits, requests, tokens, orb runtime, orb size and models, plus its cost per day so far. Finished days are read once; today is read again at most every ten minutes (`?fresh`: 30 s). Model routing is left out |
 | `GET /api/?updates` | Installed version and newer published version, or `null` for no update. The server caches GitHub results for one hour and errors for one minute. |
 | `POST /api/` | Adds a bot, as described above |
 | `GET /api/<bot>/messages` | The last 200 parsed messages and the history version |

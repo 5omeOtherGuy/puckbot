@@ -7,6 +7,7 @@ import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { plugins, servers, skills, tools, type Apps, type Tool } from './apps.ts'
+import { total, usage, week, type Usage } from './usage.ts'
 import { Backup } from './details.ts'
 import { EDIT, SETUP, parse, ROUTINE_EDIT, shown, type Message, type Thread } from './history.ts'
 import { version } from './package.json'
@@ -223,6 +224,43 @@ function readApps(maxAge: number) {
 		}
 	})()
 	return appsReading
+}
+// Settings › Usage: each bot's usage this week, day by day. Finished days don't change, so only
+// today is read again, at most every ten minutes, three reads at a time.
+type BotUsage = { id: string; name: string; usage: Usage | null; daily: number[]; error: string }
+let usageRead: { start: string; end: string; days: string[]; bots: BotUsage[]; read: string } | undefined
+let usageReading: Promise<void> | undefined
+const pastDays = new Map<string, Usage>()
+function readUsage(maxAge: number) {
+	if (usageRead && Date.now() - Date.parse(usageRead.read) < maxAge) return Promise.resolve()
+	usageReading ??= (async () => {
+		const { start, end, days } = week()
+		const jobs = [...channels.values()].flatMap(({ bot }) => days.map((day, i) => ({ bot, day, last: i === days.length - 1 })))
+		const results = new Map<string, Usage | Error>()
+		for (let i = 0; i < jobs.length; i += 3) {
+			await Promise.all(jobs.slice(i, i + 3).map(async ({ bot, day, last }) => {
+				const key = `${bot.thread}:${day.start}`
+				const cached = pastDays.get(key)
+				if (cached) return results.set(key, cached)
+				try {
+					const read = usage(await amp(['threads', 'usage', bot.thread, '--start', day.start, '--end', day.end]))
+					if (!last) pastDays.set(key, read)
+					results.set(key, read)
+				} catch (error) {
+					results.set(key, error instanceof Error ? error : new Error(String(error)))
+				}
+			}))
+		}
+		const bots = [...channels.values()].map(({ bot }) => {
+			const read = days.map(day => results.get(`${bot.thread}:${day.start}`)!)
+			const failed = read.find(r => r instanceof Error) as Error | undefined
+			const ok = read.filter((r): r is Usage => !(r instanceof Error))
+			return { id: bot.id, name: bot.name, usage: ok.length ? total(ok) : null, daily: read.map(r => r instanceof Error ? 0 : r.cost), error: failed ? failed.message.slice(0, 200) : '' }
+		})
+		usageRead = { start, end, days: days.map(d => d.start), bots, read: new Date().toISOString() }
+		usageReading = undefined
+	})()
+	return usageReading
 }
 // A connector's tools, for its detail page. The CLI returns 50 per page.
 const toolLists = new Map<string, { at: number; tools: Tool[] }>()
@@ -520,6 +558,10 @@ Bun.serve({
 			}
 		}
 		if (!botId) return Response.json([...channels.values()].map(channel => channel.summary()), { headers: { 'x-puckbot-release': release, 'x-puckbot-version': version } })
+		if (botId === 'usage' && req.method === 'GET') {
+			await readUsage(url.searchParams.has('fresh') ? 30_000 : 10 * 60_000)
+			return Response.json(usageRead)
+		}
 		if (botId === 'apps' && req.method === 'GET') {
 			await readApps(url.searchParams.has('fresh') ? 10_000 : 5 * 60_000)
 			// ?tools=<id> lists one connector's tools; only IDs the list above returned.
