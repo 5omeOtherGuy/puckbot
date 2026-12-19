@@ -4,7 +4,7 @@ import { answered, messageID, type AgentState, type Raw } from './threads.ts'
 // A retried job must post the same message: the ID is Amp's idempotency key.
 test('one job always gets the same valid message ID, and another job a different one', () => {
 	const id = messageID('T-1:job-1')
-	expect(id).toMatch(/^M-[0-9A-Za-z]{22}$/)
+	expect(id).toMatch(/^M-PuckBot[0-9A-Za-z]{15}$/)
 	expect(messageID('T-1:job-1')).toBe(id)
 	expect(messageID('T-1:job-2')).not.toBe(id)
 })

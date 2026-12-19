@@ -88,10 +88,6 @@ class BotChannel {
 	agent?: AgentState
 	updated = ''
 	readAt = 0
-	// Which thread, schedule or plugin sent each message no person wrote, by message ID, from the export.
-	// Amp refuses frequent full reads of one thread ("Too many full reads"); wait before retrying.
-	senders = new Map<string, Record<string, unknown>>()
-	retryAt = 0
 	cards: Card[] = []
 	closed: Closed[] = []
 	backup?: Backup
@@ -138,20 +134,9 @@ class BotChannel {
 			const through = this.seq
 			try {
 				const raws = await this.messages.read()
-				// The API's messages don't say who sent them; the export does, so read it when a new one arrives.
-				if (raws.some(raw => raw.role === 'user' && !raw.authorUserID && !this.senders.has(raw.messageID) && raw.content.some(block => block.type === 'text'))) {
-					if (Date.now() < this.retryAt) return false
-					try {
-						const exported = JSON.parse(await amp(['threads', 'export', this.bot.thread])) as { messages: { protocolMessageID?: string; meta?: Record<string, unknown> }[] }
-						for (const m of exported.messages) if (m.protocolMessageID) this.senders.set(m.protocolMessageID, m.meta ?? {})
-					} catch (error) {
-						this.retryAt = Date.now() + 20_000
-						throw error
-					}
-				}
 				this.readAt = Date.now()
 				const others = [...bots.values()].map(bot => bot.thread)
-				const messages = parse(raws.map(raw => ({ ...raw, meta: this.senders.get(raw.messageID) })), this.bot.thread, others)
+				const messages = parse(raws, this.bot.thread, others)
 				for (const m of messages) if (m.kind === 'from' && !others.includes(m.thread)) learnTitle(m.thread)
 				const working = this.agent?.state === 'working' || this.agent?.state === 'awaiting_approval'
 				const version = `${messages.length}:${working}:${Bun.hash(JSON.stringify(messages.at(-1) ?? null))}`
@@ -220,8 +205,6 @@ class BotChannel {
 		}
 		try {
 			await post(this.bot.thread, job.text, id)
-			// Amp doesn't mark posted messages as the owner's (no authorUserID); this server knows they are.
-			this.senders.set(id, {})
 			this.agent = await waitForReply(this.messages, raws => raws.findIndex(raw => raw.messageID === id), show).then(meta => meta.agentState)
 			this.emit('done', { msg: job.id, ms: Date.now() - started, blocks })
 		} catch (error) {

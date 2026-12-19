@@ -10,9 +10,9 @@ export type Metadata = {
 	agentState?: AgentState; stats?: { messageCount: number }
 }
 // Amp documents only messageID, messageVersion, createdAt and authorUserID as stable. Content blocks match
-// `amp threads export`. Messages have no meta (which thread, schedule or plugin sent them) and no finished
-// state; authorUserID marks the messages a person wrote. server.ts adds meta from the export.
-export type Raw = { messageID: string; role: 'user' | 'assistant'; createdAt?: string; content: Block[]; authorUserID?: string; meta?: Record<string, unknown> }
+// `amp threads export`. Messages don't say which thread, schedule or plugin sent them (history.ts reads
+// that from the text) and have no finished state; authorUserID marks the messages a person wrote.
+export type Raw = { messageID: string; role: 'user' | 'assistant'; createdAt?: string; content: Block[]; authorUserID?: string }
 export type Block = { type: string; text?: string; name?: string; input?: unknown; id?: string; toolUseID?: string; run?: { status?: string; result?: unknown } }
 
 export class ApiError extends Error {
@@ -63,16 +63,18 @@ export const pin = (thread: string) => call<unknown>('PATCH', `/experimental/thr
 export const create = (body: { project: string; title: string; labels: string[]; visibility: 'private'; message: string }) =>
 	call<{ thread: { id: string; url: string } }>('POST', '/threads', body)
 
-// A stable message ID for a PuckBot job, so every retry of one job posts the same message.
+// A stable message ID for a PuckBot job, so every retry of one job posts the same message. Amp doesn't
+// mark messages posted with a token as the owner's, so the IDs start with OWN_POST to show that they are.
+export const OWN_POST = 'M-PuckBot'
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 export function messageID(key: string) {
 	let n = BigInt(`0x${new Bun.CryptoHasher('sha256').update(key).digest('hex')}`)
-	let id = ''
-	for (let i = 0; i < 22; i++) {
+	let id = OWN_POST
+	while (id.length < 24) {
 		id += alphabet[Number(n % 62n)]
 		n /= 62n
 	}
-	return `M-${id}`
+	return id
 }
 
 // A thread's messages, oldest first. After the first full read, each read starts at the page that held

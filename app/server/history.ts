@@ -1,4 +1,4 @@
-import type { Block, Raw } from './threads.ts'
+import { OWN_POST, type Block, type Raw } from './threads.ts'
 
 // Turns a thread's messages from Amp's Threads API into the chat the shell shows, the way Grok Bot does:
 // the owner's own words and the bot's replies as bubbles, other threads' messages and
@@ -17,6 +17,13 @@ export type Message =
 
 export const SETUP = 'Set yourself up as a private Puckbot bot.'
 
+// Amp's Threads API doesn't say who sent a message, so the senders mark it. Amp appends a notice that
+// names the sending thread to messages threads send, and starts scheduled runs with a fixed line.
+// PuckBot's own posts have message IDs that start with OWN_POST, and people's messages carry
+// authorUserID. A message with none of these came from a plugin, such as a signed bot wake.
+const RELAYED = /this message was sent by Amp thread `(T-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`/
+const SCHEDULED = 'Scheduled run of schedule '
+
 // `bots` holds the other bots' thread IDs, so tool calls that reach them become "Messaged" lines.
 export function parse(raws: Raw[], self: string, bots: string[]) {
 	const messages: Message[] = []
@@ -27,7 +34,6 @@ export function parse(raws: Raw[], self: string, bots: string[]) {
 	const announced = new Set<string>()
 	for (const raw of raws) {
 		const at = raw.createdAt ?? ''
-		const meta = raw.meta ?? {}
 		if (raw.role === 'user') {
 			for (const block of raw.content) {
 				const started = block.type === 'tool_result' && creating.get(block.toolUseID ?? '')
@@ -39,20 +45,21 @@ export function parse(raws: Raw[], self: string, bots: string[]) {
 				}
 			}
 			// The first text block is what was sent; the plugin's context and Amp's notes follow it.
-			const text = raw.content.find(block => block.type === 'text')?.text?.trim()
+			const [text, ...notes] = raw.content.filter(block => block.type === 'text').map(block => block.text?.trim() ?? '')
 			if (!text) continue
+			const from = notes.map(note => note.match(RELAYED)?.[1]).find(Boolean)
 			if (raw === raws[0] && text.startsWith(`${SETUP}\n`)) continue
 			quiet = text.startsWith(EDIT) || text.startsWith(ROUTINE_EDIT)
 			if (quiet) {
 				messages.push({ kind: 'wake', text: text.startsWith(EDIT) ? 'Profile changed in PuckBot' : 'Routine changed in PuckBot', at })
-			} else if (typeof meta.fromExecutorThreadID === 'string' && meta.fromExecutorThreadID !== self) {
-				messages.push({ kind: 'from', thread: meta.fromExecutorThreadID, text, at })
-			} else if (meta.fromAutomation) {
+			} else if (from && from !== self) {
+				messages.push({ kind: 'from', thread: from, text, at })
+			} else if (!raw.authorUserID && text.startsWith(SCHEDULED)) {
 				messages.push({ kind: 'wake', text: 'Scheduled run', at })
-			} else if (meta.generatedByPlugin) {
-				messages.push({ kind: 'wake', text: firstSentence(text), at })
-			} else {
+			} else if (raw.authorUserID || raw.messageID.startsWith(OWN_POST) || from) {
 				messages.push({ kind: 'me', text, at })
+			} else {
+				messages.push({ kind: 'wake', text: firstSentence(text), at })
 			}
 			continue
 		}

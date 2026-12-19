@@ -20,3 +20,28 @@ test('a routine a bot creates from a script shows once, by name, and a refused c
 	const lines = parse(raws, 'T-self', []).filter(m => m.kind === 'routine').map(m => m.text)
 	expect(lines).toEqual(['Morning digest'])
 })
+
+// Amp's API doesn't say who sent a message; these are the marks real messages carry instead.
+test('each sender shows as its own kind of line', () => {
+	const user = (messageID: string, texts: string[], authorUserID?: string): Raw => ({ messageID, role: 'user', createdAt: '2026-12-19T10:00:00Z', authorUserID, content: texts.map(text => ({ type: 'text', text })) })
+	const notice = (thread: string) => `When you call send_thread_message to report back, … Thread message metadata: this message was sent by Amp thread \`${thread}\`, not directly by the user.`
+	const peer = 'T-00000000-0000-4000-8000-000000000002'
+	const self = 'T-00000000-0000-4000-8000-000000000001'
+	const lines = parse([
+		user('M-1', ['Hello from Amp.', 'You are Card Test.'], 'U-owner'),
+		user('M-PuckBot0123456789abcde', ['Hello from PuckBot.', 'You are Card Test.']),
+		user('M-2', ['Please check the inbox.', notice(peer), 'You are Card Test.']),
+		user('M-3', ['Scheduled run of schedule 21225243-8069-5fd9-a81b-9c519d0e99b0: Morning digest', 'You are Card Test.']),
+		user('M-4', ['Signed bot wake d2877a. Run the approved routine: digest', 'You are Card Test.']),
+		// A person quoting the schedule line is still the person.
+		user('M-5', ['Scheduled run of schedule x: quoted', 'You are Card Test.'], 'U-owner'),
+	], self, [peer])
+	expect(lines.map(m => [m.kind, 'thread' in m ? m.thread : m.text])).toEqual([
+		['me', 'Hello from Amp.'],
+		['me', 'Hello from PuckBot.'],
+		['from', peer],
+		['wake', 'Scheduled run'],
+		['wake', 'Signed bot wake d2877a.'],
+		['me', 'Scheduled run of schedule x: quoted'],
+	])
+})
