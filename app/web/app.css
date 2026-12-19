@@ -150,6 +150,9 @@ main header > * { pointer-events: auto; }
 #composer textarea::placeholder { color: var(--faint); }
 #composer .voice { background: var(--bot); color: #fff; }
 #composer .voice:disabled { background: var(--selected); color: var(--faint); }
+#composer.listening #dictate { background: var(--bot); color: #fff; animation: listening 1.4s ease-in-out infinite; }
+@keyframes listening { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--bot) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { #composer.listening #dictate { animation: none; } }
 #composer .arrow { display: none; }
 #composer.typing .wave { display: none; }
 #composer.typing .arrow { display: block; }
