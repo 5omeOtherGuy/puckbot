@@ -1,6 +1,7 @@
 # Amp workspaces and private bot snapshots
 .amp/in/
 .amp/portals/
+.amp/box-deploy.json
 bot.json
 
 # Local configuration and credentials
@@ -25,6 +26,7 @@ state/
 *.log
 coordinator.lock
 amp-bots-*.service
+coordinator/dist/
 
 # Local dependencies and caches
 .venv/

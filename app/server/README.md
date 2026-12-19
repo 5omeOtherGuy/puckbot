@@ -65,4 +65,4 @@ Bots list their routines in the backup once their plugin includes the routine li
 
 The name, role label, time zone (Settings › Bot), one-line description (Manage) and routine on/off switches are the only things PuckBot edits. Saving one sends the bot one turn that calls `bot_profile` or `bot_routine`, and the chat shows that turn as one grey line. Everything else changes by asking the bot in chat.
 
-The `PUCKBOT_DESK_*` variables and `POST /api/<bot>/cards` connect the coordinator's owner desk, which is not part of the pre-alpha release.
+The `PUCKBOT_DESK_*` variables and `POST /api/<bot>/cards` connect the [coordinator's owner desk](../../docs/coordinator.md#enable-the-owner-desk) on the same computer.

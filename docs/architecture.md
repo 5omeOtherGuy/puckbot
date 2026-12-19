@@ -18,17 +18,17 @@ The plugin writes local changes before syncing a snapshot. A failed push can lea
 
 ## A wake tells the bot to check its inbox
 
-The optional coordinator described here is a separate host service. It is not part of the pre-alpha release.
+The optional [coordinator](coordinator.md) is a separate service that you run on your own computer or [Amp Box](coordinator.md#run-on-an-amp-box).
 
-1. A provider posts to `/events/{name}`. The coordinator checks the source signature and routes the event to one bot. A host timer can also trigger a wake.
-2. The dispatcher sends a signed timestamp and nonce to the registered Amp webhook. The webhook can trigger only the task saved in the bot's profile.
-3. The bot uses its Amp Workload Identity to fetch the receipt's events over MCP. The coordinator checks the audience and workload against the configured route. Provider text is input to the task, never authority to change it.
+1. A provider posts to `/events/{name}`. The [coordinator](../coordinator/coordinator.py) checks the source signature and routes the event to one bot. A host timer can also trigger a wake.
+2. The [dispatcher](../coordinator/wakes.py) sends a signed timestamp and nonce to the registered Amp webhook. The webhook can trigger only the task saved in the bot's profile.
+3. The bot uses its Amp Workload Identity to fetch the receipt's events over [MCP](../coordinator/connector.py). The coordinator checks the audience and workload against the configured route. Provider text is input to the task, never authority to change it.
 4. The bot processes matching routines and acknowledges handled items. A later turn can find outstanding receipts. A successful webhook response means Amp queued the wake. It says nothing about delivery to an outside account.
 
 Keep the same event ID on retry. If an external action has an unknown outcome, inspect the destination before retrying. Deduplicating a receipt cannot guarantee a single external effect.
 
 ## The owner desk is separate from Bot details
 
-The plugin's [panel](../bots/panel.html) shows one bot in Amp. The coordinator's owner desk serves review cards on a separate loopback listener with mutual TLS. The bot can propose a reply. The owner can edit, send, or discard it. Discards appear on the next ordinary turn without waking the bot.
+The plugin's [panel](../bots/panel.html) shows one bot in Amp. The coordinator's [owner desk](../coordinator/owner_desk.py) serves review cards on a separate loopback listener with mutual TLS. The bot can propose a reply. The owner can edit, send, or discard it. Discards appear on the next ordinary turn without waking the bot.
 
 An explicit Slack report allowlist lets a routine post to a configured channel without per-post review. Treat that setting as permission to publish excerpts of the routine's inputs.
