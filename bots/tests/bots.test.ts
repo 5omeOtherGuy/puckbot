@@ -1614,6 +1614,11 @@ test('a rejected push retries on wake, but a stale orb cannot overwrite another 
 	await expect(stale.call(alpha, 'bot_backup', { action: 'sync' })).rejects.toThrow('changed')
 	expect(remote('show', 'HEAD:bot.json')).toContain('New editor')
 	expect(await stale.call(alpha, 'bot_profile', {})).toContain('Different editor')
+	expect(await stale.call(alpha, 'bot_backup', { action: 'keep_local' })).toContain('saved')
+	expect(remote('show', 'HEAD:bot.json')).toContain('Different editor')
+	expect(remote('show', 'HEAD^:bot.json')).toContain('New editor')
+	expect(await next.call(alpha, 'bot_profile', { name: 'Third editor' })).toContain('pending')
+	expect(remote('show', 'HEAD:bot.json')).toContain('Different editor')
 })
 
 test('reject shared or redirected projects, changed identities and credential-like content', async () => {

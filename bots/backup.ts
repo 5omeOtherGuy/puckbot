@@ -272,7 +272,7 @@ export async function checkout<T>(url: string, use: (raw: string | null, push: P
 	}
 }
 
-export async function sync(db: Database, identity: Identity, username: string, project: string, reason: string) {
+export async function sync(db: Database, identity: Identity, username: string, project: string, reason: string, keepLocal = false) {
 	const { projectID, url } = await repository(project, identity.owner, username)
 	return checkout(url, async (raw, push) => {
 		const remote = raw === null ? null : digest(raw)
@@ -284,7 +284,9 @@ export async function sync(db: Database, identity: Identity, username: string, p
 			// A push may have reached Amp just before the orb lost the acknowledgement.
 			const known = remote === (link?.synced ?? null) || (remote !== null && remote === link?.pending)
 			if (!known && raw !== body) {
-				throw new Error('The remote snapshot changed. Compare both copies before retrying. Neither was overwritten.')
+				if (!keepLocal) throw new Error('The remote snapshot changed. Compare both copies before retrying. Neither was overwritten.')
+				// Replace only this bot's own snapshot. Git keeps the replaced version.
+				if (raw !== null) parseSnapshot(raw, identity)
 			}
 			db.run('INSERT OR REPLACE INTO backup VALUES (1, ?, ?, ?, ?)', [project, projectID, remote, digest(body)])
 			return body

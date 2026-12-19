@@ -145,8 +145,8 @@ export default async function bots(amp: PluginAPI) {
 
 	const nudges = workerNudges(amp, open)
 	let queue = Promise.resolve()
-	function save(db: Database, thread: ThreadID, project: string, reason: string) {
-		const next = queue.then(() => sync(db, identity(thread), username, project, reason))
+	function save(db: Database, thread: ThreadID, project: string, reason: string, keepLocal = false) {
+		const next = queue.then(() => sync(db, identity(thread), username, project, reason, keepLocal))
 		queue = next.then(() => {}, () => {})
 		return next
 	}
@@ -611,9 +611,9 @@ export default async function bots(amp: PluginAPI) {
 
 	amp.registerTool({
 		name: 'bot_backup', title: 'Bot backup',
-		description: 'Connect a dedicated private personal Amp project to save this bot’s profile, notes, tasks and roster on changes. Git retains earlier versions even after forget. Status checks local records. Sync retries or verifies the remote. Restore only into the same empty top-level thread. Never store credentials.',
+		description: 'Connect a dedicated private personal Amp project to save this bot’s profile, notes, tasks and roster on changes. Git retains earlier versions even after forget. Status checks local records. Sync retries or verifies the remote. After sync reports that the remote snapshot changed, compare both copies; keep_local replaces the remote with this bot’s copy only after you checked every field and the local copy holds everything the remote has. Git keeps the replaced copy. Restore only into the same empty top-level thread. Never store credentials.',
 		inputSchema: { type: 'object', required: ['action'], additionalProperties: false, properties: {
-			action: { type: 'string', enum: ['connect', 'status', 'sync', 'restore'] },
+			action: { type: 'string', enum: ['connect', 'status', 'sync', 'keep_local', 'restore'] },
 			project: { type: 'string', description: 'Connect or restore only. Personal Amp-hosted project name, for example bot-editor.' },
 		} },
 		async execute(input, ctx) {
@@ -626,10 +626,11 @@ export default async function bots(amp: PluginAPI) {
 			}
 			using db = open(id)
 			if (input.action === 'status') return JSON.stringify(backupStatus(db, identity(id)))
-			if (input.action !== 'sync' && input.action !== 'connect') throw new Error('Choose connect, sync, status or restore.')
+			if (!['connect', 'sync', 'keep_local'].includes(input.action)) throw new Error('Choose connect, sync, keep_local, status or restore.')
 			const project = input.action === 'connect' ? text(input.project, 'project', 67) : binding(db)?.project
 			if (!project) throw new Error('Connect a backup project first.')
-			return JSON.stringify(await save(db, id, project, 'save bot profile and memory'))
+			const keepLocal = input.action === 'keep_local'
+			return JSON.stringify(await save(db, id, project, keepLocal ? 'keep local bot copy' : 'save bot profile and memory', keepLocal))
 		},
 	})
 
