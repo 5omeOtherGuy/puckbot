@@ -1197,6 +1197,8 @@ async function send(text) {
 async function refreshBots() {
 	const [response, saved] = await Promise.all([fetch('/api/'), fetch('/api/sections').catch(() => null)])
 	state.release = response.headers.get('x-puckbot-version') ?? ''
+	state.dictation = response.headers.get('x-puckbot-dictation') ?? 'browser'
+	showDictate()
 	const list = await response.json()
 	if (saved?.ok && !savingSections) sections = await saved.json()
 	for (const b of list) {
@@ -1319,8 +1321,11 @@ function accountMenu(event) {
 
 // Settings, with Grok Bot's six tabs. v1 fills General and Bot; the rest say what comes later.
 // General settings belong to this device, as in Grok Bot; the Bot tab changes the bot itself.
-const settings = Object.assign({ theme: '', accent: 'bot', ctrlEnter: false, spell: true }, JSON.parse(localStorage.puckbotSettings || '{}'))
+const settings = Object.assign({ theme: '', accent: 'bot', ctrlEnter: false, spell: true, dictation: '' }, JSON.parse(localStorage.puckbotSettings || '{}'))
 delete settings.zone
+const DICTATION = [['', `Browser language (${new Intl.DisplayNames([navigator.language], { type: 'language' }).of(navigator.language)})`],
+	...[['de-DE', 'Deutsch'], ['en-US', 'English (US)'], ['en-GB', 'English (UK)'], ['es-ES', 'Español'], ['fr-FR', 'Français'], ['it-IT', 'Italiano'],
+		['nl-NL', 'Nederlands'], ['pl-PL', 'Polski'], ['pt-BR', 'Português (Brasil)'], ['tr-TR', 'Türkçe']]]
 function save() { localStorage.puckbotSettings = JSON.stringify(settings); applySettings() }
 function applySettings() {
 	document.documentElement.style.colorScheme = settings.theme
@@ -1554,7 +1559,10 @@ function renderSettings() {
 			el('div', { className: 'set' },
 				toggle('Check spelling while typing', settings.spell, v => { settings.spell = v; save(); renderSettings() }),
 				toggle(['Send message with', ...keys('Ctrl', 'Enter')], settings.ctrlEnter, v => { settings.ctrlEnter = v; save(); renderSettings() }, 'Send message with Ctrl+Enter'),
-				select_('Microphone', '', [['', 'System default']], () => {}, { disabled: true })),
+				select_('Microphone', '', [['', 'System default']], () => {}, { disabled: true }),
+				// The speech service hears one language at a time, so dictation needs to be told which.
+				state.dictation === 'server' ? null : select_('Dictation language', settings.dictation, DICTATION, v => { settings.dictation = v; save() },
+					{ disabled: !canDictate(), sub: 'Dictation understands only this language' })),
 			el('h5', { textContent: 'Updates' }),
 			updates(),
 		],
@@ -1687,7 +1695,7 @@ function openShortcuts() {
 		[['Essentials', [['Search', [['Ctrl', 'K'], ['Ctrl', 'Shift', 'F']], 'or'], ['New Bot', [['Ctrl', 'N']]], [send[0], send[3], , true, send[1], send[2]],
 			['Go to Bot', [['Ctrl', '1–9']]], ['Compact sidebar', [['Ctrl', 'B']]], ['Settings', [['Ctrl', ',']]], ['Keyboard shortcuts', [['Ctrl', '/']]]]],
 		 ['Chat', [['Focus chat', [['Ctrl', 'I']]], ['Find in chat', [['Ctrl', 'F']]], ['Mark as unread / read', [['Ctrl', 'Alt', 'U']]],
-			['Dictate', [['Ctrl', 'D']], , Boolean(Speech), null, 'Hold to talk'], ['Add selection to chat', [['Ctrl', 'L']]]]]],
+			['Dictate', [['Ctrl', 'D']], , canDictate(), null, 'Hold to talk'], ['Add selection to chat', [['Ctrl', 'L']]]]]],
 		[['Navigation', [['Previous / next Bot', [['Alt', '↑'], ['Alt', '↓']], '/'], ['Back / forward', [['Ctrl', '['], ['Ctrl', ']']], '/'],
 			['Switch Bots', [['Ctrl', '`']]]]],
 		 ['Panels', [['Details', [['Ctrl', 'Alt', 'B']]], ['Skills', [['Ctrl', 'Shift', 'W']], , false], ['Connect apps', [['Ctrl', 'Shift', 'M']]]]],
@@ -1788,42 +1796,84 @@ $('input').onkeydown = e => {
 	const ctrl = e.ctrlKey || e.metaKey
 	if (settings.ctrlEnter ? ctrl : !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit() }
 }
-// Dictate types what you say into the message box. It uses the browser's speech recognition,
-// which in Chrome sends the audio to Google, so the button says where the audio goes.
+// Dictate types what you say into the message box. When the server has an OpenAI key
+// (state.dictation 'server'), the page records and the server turns it into text in whatever
+// languages you speak, as Grok Bot does. Without one, the browser's speech recognition hears one
+// language, and in Chrome sends the audio to Google, so the button says where the audio goes.
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition
+const canDictate = () => state.dictation === 'server' ? Boolean(window.MediaRecorder && navigator.mediaDevices?.getUserMedia) : Boolean(Speech)
 let hearing = null, held = false
 const HEARD = {
 	'audio-capture': 'No microphone found. Please connect a microphone and try again.',
 	'not-allowed': "Microphone access is blocked. Allow it in your browser's site settings and try again.",
 	'service-not-allowed': "Your browser's speech service is turned off. Turn it on and try again.",
 	network: "Your browser's speech service can't be reached. Try again later.",
+	'language-not-supported': "Your browser can't dictate in this language. Pick another in Settings › General.",
+	failed: "Couldn't turn your speech into text. Try again.",
+}
+// Like Grok Bot, a failed start shows one red line above the message box until the next try.
+const heard = (why, busy = false) => Object.assign($('heard'), { hidden: !why, textContent: why ?? '', className: busy ? 'busy' : '' })
+function typeIn(text) {
+	const input = $('input')
+	if (!text) return
+	input.value += (input.value && !/\s$/.test(input.value) ? ' ' : '') + text
+	input.oninput()
 }
 function dictate(on) {
 	if (!on || hearing) return void hearing?.stop()
+	heard(null)
+	$('composer').classList.add('listening')
+	$('input').focus()
+	if (state.dictation === 'server') return record()
 	const input = $('input')
 	const before = input.value && !/\s$/.test(input.value) ? `${input.value} ` : input.value
-	hearing = Object.assign(new Speech(), { continuous: true, interimResults: true, lang: navigator.language })
+	hearing = Object.assign(new Speech(), { continuous: true, interimResults: true, lang: settings.dictation || navigator.language })
 	hearing.onresult = e => {
 		input.value = before + [...e.results].map(r => r[0].transcript).join('').trimStart()
 		input.oninput()
 	}
-	// Like Grok Bot, a failed start shows one red line above the message box until the next try.
-	hearing.onerror = e => {
-		const why = HEARD[e.error]
-		if (why) Object.assign($('heard'), { hidden: false, textContent: why })
-	}
+	hearing.onerror = e => { if (HEARD[e.error]) heard(HEARD[e.error]) }
 	hearing.onend = () => { hearing = null; held = false; $('composer').classList.remove('listening') }
-	$('heard').hidden = true
-	$('composer').classList.add('listening')
 	hearing.start()
-	input.focus()
 }
-if (Speech) {
-	Object.assign($('dictate'), { hidden: false, title: "Dictate. Your browser's speech service hears the audio" })
-	$('dictate').onclick = () => dictate(!hearing)
-	// Holding Ctrl+D talks, as in Grok Bot. Letting go of either key stops.
-	document.addEventListener('keyup', e => { if (held && (e.key === 'Control' || e.key === 'Meta' || e.key.toLowerCase() === 'd')) dictate(false) })
+// Records until you stop, then sends the recording to the server as the browser made it and
+// types the text it returns. Taps shorter than half a second send nothing.
+function record() {
+	let recorder, stopped = false, started = 0
+	const done = () => { hearing = null; held = false; $('composer').classList.remove('listening', 'transcribing') }
+	hearing = { stop: () => { stopped = true; if (recorder?.state === 'recording') recorder.stop() } }
+	navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+		const chunks = []
+		recorder = new MediaRecorder(stream)
+		recorder.ondataavailable = e => chunks.push(e.data)
+		recorder.onstop = async () => {
+			stream.getTracks().forEach(track => track.stop())
+			if (Date.now() - started < 500) return done()
+			$('composer').classList.replace('listening', 'transcribing')
+			heard('Turning your speech into text', true)
+			try {
+				const type = recorder.mimeType.split(';')[0]
+				const response = await fetch('/api/transcribe', { method: 'POST', headers: { 'content-type': type, 'x-puckbot': '1' }, body: new Blob(chunks, { type }) })
+				if (!response.ok) throw new Error(`transcribe ${response.status}`)
+				typeIn((await response.json()).text)
+				heard(null)
+			} catch { heard(HEARD.failed) }
+			done()
+		}
+		recorder.start()
+		started = Date.now()
+		if (stopped) recorder.stop()
+	}, error => { heard(HEARD[error?.name === 'NotAllowedError' ? 'not-allowed' : 'audio-capture']); done() })
 }
+// The server says which kind of dictation it has, so the button shows once the bot list loads.
+function showDictate() {
+	Object.assign($('dictate'), { hidden: !canDictate(), title: state.dictation === 'server'
+		? 'Dictate in any language. OpenAI turns the audio into text'
+		: "Dictate. Your browser's speech service hears the audio" })
+}
+$('dictate').onclick = () => dictate(!hearing)
+// Holding Ctrl+D talks, as in Grok Bot. Letting go of either key stops.
+document.addEventListener('keyup', e => { if (held && (e.key === 'Control' || e.key === 'Meta' || e.key.toLowerCase() === 'd')) dictate(false) })
 $('account').onclick = accountMenu
 $('new').onclick = openAdd
 $('add').onclick = e => { if (e.target === $('add')) closeAdd() }
@@ -1855,7 +1905,7 @@ document.addEventListener('keydown', e => {
 	else if (e.key === 'Escape') { closeMenu(); closeSettings(); closeShortcuts(); closeAdd(); $('convo').hidden = true; if (state.manage && $('modal').hidden) closeManage() }
 	else if (ctrl && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') openAdd()
 	else if (ctrl && e.key === ',') openSettings()
-	else if (ctrl && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd' && Speech && bot(state.open)) { if (!e.repeat && !hearing) { held = true; dictate(true) } }
+	else if (ctrl && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd' && canDictate() && bot(state.open)) { if (!e.repeat && !hearing) { held = true; dictate(true) } }
 	else if (ctrl && e.shiftKey && e.key.toLowerCase() === 'm') $('apps').hidden ? openApps() : closeApps()
 	else if (ctrl && e.key === '/') $('keys').hidden ? openShortcuts() : closeShortcuts()
 	else if (ctrl && (e.key.toLowerCase() === 'k' || (e.shiftKey && e.key.toLowerCase() === 'f'))) openPalette()

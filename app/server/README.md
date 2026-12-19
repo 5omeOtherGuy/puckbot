@@ -25,6 +25,14 @@ The bundled Amp CLI, which uses this computer's Amp login, still reads Connect a
 | `PUCKBOT_BOTS` | unset | A fixed bot list instead of `bots.json`: `id=Name=T-…[=backup URL]`, comma-separated. Disables **Add a bot**. |
 | `AMP_CLI_PATH` | unset | Fallback if the bundled CLI is absent. It doesn't override the installed package. |
 | `PUCKBOT_ALLOWED_LOGIN` | unset | Accept only requests that carry this Tailscale login. See below. |
+| `OPENAI_API_KEY` | unset | An OpenAI API key for dictation in any language. See below. |
+| `PUCKBOT_DICTATION_LANGUAGES` | unset | The languages you dictate in, such as `de,en`, as a hint to OpenAI. |
+
+## Dictation
+
+Without `OPENAI_API_KEY`, the microphone button uses the browser's speech recognition. It hears one language, set in Settings › General, and Chrome sends the audio to Google.
+
+With a key, the page records you, and `POST /api/transcribe` sends the recording as the browser made it (WebM in Chrome, MP4 in Safari) to OpenAI's `gpt-transcribe`. The model detects the language itself, so you can switch languages while you speak. A prompt asks for clean text without filler words such as "um" or "ähm". OpenAI bills each recording by its length. The key stays on this computer and never reaches the browser or the log. Use a key from a separate OpenAI project with a monthly budget.
 
 ## Security
 
