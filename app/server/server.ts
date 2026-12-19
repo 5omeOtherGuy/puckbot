@@ -12,7 +12,7 @@ import { Backup } from './details.ts'
 import { EDIT, SETUP, parse, ROUTINE_EDIT, shown, type Message } from './history.ts'
 import { version } from './package.json'
 import { availableUpdate } from './releases.ts'
-import { ApiError, create, Messages, messageID, metadata, pin, post, waitForReply, type AgentState, type Raw } from './threads.ts'
+import { ApiError, actor, create, Messages, messageID, metadata, pin, post, waitForReply, type AgentState, type Raw } from './threads.ts'
 
 type Bot = { id: string; name: string; thread: string; backup?: string }
 // edit: a profile or routine change from the details pane, which the chat shows as one line.
@@ -101,6 +101,9 @@ class BotChannel {
 	readAt = 0
 	cards: Card[] = []
 	closed: Closed[] = []
+	// The "Always allow" rules the desk keeps for this bot, and whether the desk serves it at all.
+	rules: Card[] = []
+	onDesk = false
 	backup?: Backup
 
 	constructor(readonly bot: Bot) {
@@ -253,6 +256,7 @@ function readApps(maxAge: number) {
 type BotUsage = { id: string; name: string; usage: Usage | null; daily: number[]; error: string }
 let usageRead: { start: string; end: string; days: string[]; bots: BotUsage[]; read: string } | undefined
 let usageReading: Promise<void> | undefined
+let scopes: { list: string[]; error: string; read: number } | undefined
 const pastDays = new Map<string, Usage>()
 function readUsage(maxAge: number) {
 	if (usageRead && Date.now() - Date.parse(usageRead.read) < maxAge) return Promise.resolve()
@@ -349,8 +353,11 @@ function readDesk() {
 			const routes = (await response.json()) as { thread: string; cards: Card[] }[]
 			deskError = ''
 			for (const channel of channels.values()) {
-				// Saved rules belong in Settings, not in chat.
-				const cards = (routes.find(route => route.thread === channel.bot.thread)?.cards ?? []).filter(card => card.kind !== 'rule')
+				// Saved rules belong in Settings › Permissions, not in chat.
+				const route = routes.find(route => route.thread === channel.bot.thread)
+				channel.onDesk = !!route
+				channel.rules = route?.cards.filter(card => card.kind === 'rule') ?? []
+				const cards = route?.cards.filter(card => card.kind !== 'rule') ?? []
 				const open = new Set(cards.map(cardKey))
 				for (const card of channel.cards) {
 					if (!open.has(cardKey(card)) && !channel.closed.some(c => cardKey(c.card) === cardKey(card))) {
@@ -593,6 +600,18 @@ Bun.serve({
 		}
 		// The whole list at once, so renames, moves and deletes are one change. A deleted section's
 		// bots go back to Unassigned.
+		// Settings › Permissions: each bot's saved rules. Removing one is a 'revoke' decision on the bot's cards route.
+		if (botId === 'permissions' && req.method === 'GET') {
+			if (desk) await readDesk()
+			return Response.json({ desk: !!desk, error: deskError, bots: [...channels.values()].map(c => ({ id: c.bot.id, name: c.bot.name, onDesk: c.onDesk, rules: c.rules })) })
+		}
+		// Settings › Account: what PuckBot's Amp token may do, read at most every ten minutes.
+		if (botId === 'account' && req.method === 'GET') {
+			if (!scopes || Date.now() - scopes.read > 10 * 60_000) {
+				scopes = await actor().then(a => ({ list: a.actor.scopes, error: '', read: Date.now() }), error => ({ list: [], error: String(error instanceof Error ? error.message : error).slice(0, 200), read: Date.now() - 9 * 60_000 }))
+			}
+			return Response.json({ scopes: scopes.list, error: scopes.error, desk: !!desk })
+		}
 		if (botId === 'sections') {
 			if (req.method === 'POST') {
 				const body = (await req.json().catch(() => ({}))) as { sections?: unknown }

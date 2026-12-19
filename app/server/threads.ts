@@ -51,6 +51,9 @@ async function call<T>(method: string, path: string, body?: unknown, retry = met
 
 export const metadata = (thread: string) => call<Metadata>('GET', `/threads/${thread}/metadata`)
 
+// What the token may do. Amp returns the owner's user ID and the token's scopes, and no name or email.
+export const actor = () => call<{ actor: { type: string; scopes: string[] } }>('GET', '/actor')
+
 // Amp queues the message behind a running turn. The same messageID never adds a second message,
 // so a timed-out post is retried with it.
 export const post = (thread: string, message: string, messageID: string) =>

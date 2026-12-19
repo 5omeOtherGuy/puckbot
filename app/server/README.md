@@ -56,6 +56,8 @@ This replaces the Host check with a check of the `Tailscale-User-Login` header. 
 | `GET /api/<bot>/details` | Profile (with its description and account names), memory count, linked bots, tasks, library and routines from the bot's backup, plus its orb `size` |
 | `POST /api/<bot>/puck` | Saves the bot's avatar |
 | `POST /api/<bot>/prefs` | Saves `{ hidden }`, `{ pinned }`, `{ section }` (a section ID, or empty for Unassigned) or `{ react: { key, emoji } }` in `$PUCKBOT_STATE/prefs.json`. The bots never see these |
+| `GET /api/account` | Settings › Account: the scopes of PuckBot's Amp token, from Amp's `GET /actor`. Amp gives a token no name or email |
+| `GET /api/permissions` | Settings › Permissions: whether a desk is set up, and for each bot whether the desk serves it and its saved "Always allow" rules. `POST /api/<bot>/cards` with `{ id, action: 'revoke', tool, account }` removes one |
 | `GET /api/sections` | The sidebar's sections in order, as `[{ id, name }]`; the entry with an empty ID marks where Unassigned sits |
 | `POST /api/sections` | Replaces the list with `{ sections }`, kept in `$PUCKBOT_STATE/sections.json`. Bots in a removed section go back to Unassigned |
 | `POST /api/<bot>/profile` | Queues a bot turn that sets `{ name, title, zone, publicDescription }` with `bot_profile` |
