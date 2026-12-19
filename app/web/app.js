@@ -1227,6 +1227,77 @@ function usagePage() {
 	]
 }
 
+// Settings › Account: Amp tells PuckBot only what its access token may do, not your name or email,
+// so the profile card says how PuckBot signs in and sends the rest to Amp settings.
+let accountData
+async function loadAccount() {
+	const response = await fetch('/api/account').catch(() => null)
+	accountData = response?.ok ? await response.json() : { scopes: [], error: 'The PuckBot server is not reachable.' }
+	if (!$('modal').hidden && tab === 'Account') renderSettings()
+}
+const SCOPES = [['threads:write', 'send your messages to bots'], ['threads.contents:read', 'read their conversations'], ['threads.meta:read', 'see your threads'], ['threads.meta:write', 'pin new bots']]
+function accountPage() {
+	if (!accountData) { loadAccount(); return [el('p', { className: 'later', textContent: 'Loading' })] }
+	const can = SCOPES.filter(([scope]) => accountData.scopes.some(s => s.endsWith(scope))).map(([, words]) => words)
+	const link = (text, href = AMP_SETTINGS) => el('a', { className: 'pill-button', href, target: '_blank', rel: 'noopener', textContent: text })
+	return [
+		el('h5', { className: 'split' }, 'Profile', el('button', { className: 'link', disabled: true, textContent: 'Add account' })),
+		el('div', { className: 'set' }, el('div', { className: 'profile-row' },
+			el('span', { className: 'initials big', textContent: 'A' }),
+			el('label', {}, 'Amp account', el('small', { textContent: 'Personal · PuckBot signs in on this computer with your Amp access token' })),
+			link('Manage account'))),
+		el('div', { className: 'set top-gap' }, row('Access token', link('Access tokens', 'https://ampcode.com/settings/access-tokens'),
+			accountData.error ? "Couldn't read the token's permissions from Amp."
+				: can.length ? `PuckBot can ${can.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : 'Amp reports no permissions for it.')),
+		el('h5', { textContent: 'Connected accounts' }),
+		el('div', { className: 'set' }, row('Apps your bots use', el('button', { className: 'pill-button', textContent: 'Open apps', onclick: () => { closeSettings(); openApps() } }),
+			'Slack, Linear, GitHub and other accounts are connected in Amp and shown in Connect apps')),
+	]
+}
+
+// Settings › Permissions: bots ask before acting through the coordinator, and "Always allow" on a card
+// saves a rule. This lists those rules, as Grok Bot lists its exceptions, and removes them.
+let permissionsData
+async function loadPermissions() {
+	const response = await fetch('/api/permissions').catch(() => null)
+	permissionsData = response?.ok ? await response.json() : { desk: false, error: 'The PuckBot server is not reachable.', bots: [] }
+	if (!$('modal').hidden && tab === 'Permissions') renderSettings()
+}
+async function removeRule(b, rule, button) {
+	button.disabled = true
+	button.textContent = 'Removing'
+	const response = await fetch(`/api/${b.id}/cards`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-puckbot': '1' },
+		body: JSON.stringify({ id: rule.id, action: 'revoke', tool: rule.tool, account: rule.account }) }).catch(() => null)
+	if (!response?.ok) { button.textContent = 'Try again'; button.disabled = false; return }
+	await loadPermissions()
+}
+function permissionsPage() {
+	if (!permissionsData) { loadPermissions(); return [el('p', { className: 'later', textContent: 'Loading' })] }
+	const { desk, error, bots: list } = permissionsData
+	const served = list.filter(b => b.onDesk)
+	const rules = served.flatMap(b => b.rules.map(rule => ({ b, rule })))
+	const others = list.filter(b => !b.onDesk).map(b => b.name)
+	const heading = (icon, text) => el('div', { className: 'rule-head' }, el('i', { className: icon }), text)
+	return [
+		el('h5', { textContent: 'Approvals' }),
+		el('div', { className: 'set' }, select_('Review mode', 'ask', [['ask', 'Ask first']], () => {}, { disabled: true,
+			sub: 'Bots ask you before they send mail, post or change your calendar. Always allow on a card saves a rule below.' })),
+		...(!desk ? [el('p', { className: 'note', textContent: 'No coordinator is set up on this computer, so bots have no approvals to ask for here.' })]
+			: error ? [el('p', { className: 'note', textContent: `Couldn't reach the coordinator: ${error}` })] : []),
+		el('h5', { textContent: 'Exceptions' }),
+		el('div', { className: 'set rules' }, heading('ask', 'Ask first'), el('div', { className: 'muted', textContent: 'Everything without a rule' })),
+		el('div', { className: 'set rules' }, heading('never', 'Never ask'),
+			...(rules.length ? rules.map(({ b, rule }) => {
+				const button = el('button', { className: 'pill-button', textContent: 'Remove' })
+				button.onclick = () => removeRule(b, rule, button)
+				return row(String(rule.tool), button, [`To ${rule.id}`, rule.account, b.name].filter(Boolean).join(' · '))
+			}) : [el('div', { className: 'muted', textContent: served.length ? 'No rules yet. Choose Always allow on an approval card to add one.' : 'No rules yet' })])),
+		...(desk && others.length ? [el('p', { className: 'note', textContent: `${others.join(', ').replace(/, ([^,]*)$/, ' and $1')} ${others.length === 1 ? "isn't" : "aren't"} connected to the coordinator yet, so ${others.length === 1 ? 'it asks' : 'they ask'} in chat instead.` })] : []),
+		el('div', { className: 'set top-gap' }, row('App permissions', el('button', { className: 'pill-button', textContent: 'Open apps', onclick: () => { closeSettings(); openApps() } }),
+			'Bots use your Amp apps with the permissions you set in Amp')),
+	]
+}
+
 function renderSettings() {
 	const b = bot(state.open)
 	const data = b && info[b.id]
@@ -1251,7 +1322,9 @@ function renderSettings() {
 			el('h5', { textContent: 'Updates' }),
 			updates(),
 		],
+		Account: accountPage,
 		Usage: usagePage,
+		Permissions: permissionsPage,
 		Bot: () => !b ? [el('p', { className: 'later', textContent: 'Add a bot first.' })] : [
 			el('h5', { textContent: 'Personalization' }),
 			el('div', { className: 'set' },
@@ -1265,8 +1338,6 @@ function renderSettings() {
 		],
 	}
 	const later = {
-		Account: 'Your Amp account. Sign-in, profile photo and extra accounts come after v1.',
-		Permissions: 'Approvals arrive as cards in chat. Review mode and custom rules come after v1.',
 		Vault: 'Secrets stay on the computer that runs PuckBot. A vault page comes later.',
 	}
 	const dialog = $('modal').firstElementChild

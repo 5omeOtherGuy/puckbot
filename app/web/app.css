@@ -255,6 +255,22 @@ main header > * { pointer-events: auto; }
 /* Grok Bot's row actions: grey pills, red for destructive ones. */
 .pill-button { flex: none; height: 32px; padding: 0 16px; border-radius: 16px; background: light-dark(#f2f2f2, #2a2a2a); }
 .pill-button.danger { background: light-dark(#cd2834, #d8303c); color: #fff; }
+/* Settings › Account and Permissions, after Grok Bot's cards. */
+.dialog h5.split { display: flex; justify-content: space-between; align-items: baseline; }
+.dialog h5 .link { font-size: 13px; color: var(--ink); background: none; }
+.dialog h5 .link:disabled { color: var(--faint); }
+.set .profile-row { min-height: 72px; }
+.initials.big { flex: none; width: 44px; height: 44px; font-size: 16px; background: light-dark(#e3e3e3, #333); }
+.set.top-gap { margin-top: 16px; }
+.dialog .page > .note { margin: 10px 15px 0; font-size: 13px; line-height: 18px; color: var(--muted); }
+.set.rules > .rule-head { min-height: 52px; gap: 10px; color: var(--muted); }
+.rule-head i { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; }
+.rule-head i.ask { background: #e8a33c; }
+.rule-head i.ask::after { content: ''; width: 5px; height: 7px; border: solid #fff; border-width: 0 1.6px; }
+.rule-head i.never { background: #3fb27f; }
+.rule-head i.never::after { content: ''; width: 7px; height: 4px; border: solid #fff; border-width: 0 0 1.8px 1.8px; transform: translateY(-1px) rotate(-45deg); }
+.set.rules + .set.rules { margin-top: 16px; }
+.set.rules > .muted { min-height: 44px; font-size: 14px; color: var(--faint); }
 .pill-button:disabled { opacity: 0.5; }
 a.pill-button { display: grid; place-items: center; color: inherit; text-decoration: none; }
 a.pill-button.go { background: var(--primary); color: #fff; }
