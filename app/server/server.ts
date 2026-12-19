@@ -73,10 +73,17 @@ const bots = new Map<string, Bot>(
 		}),
 )
 // Sidebar choices and message reactions, per bot. They are PuckBot's own and the bots never see them.
-type Prefs = { hidden?: boolean; reactions?: Record<string, string> }
+// pinned holds when the bot was pinned, so pinned bots keep the order they were pinned in.
+type Prefs = { hidden?: boolean; pinned?: number; section?: string; reactions?: Record<string, string> }
 const prefsFile = join(stateDir, 'prefs.json')
 const prefs: Record<string, Prefs> = existsSync(prefsFile) ? await Bun.file(prefsFile).json() : {}
 const REACTIONS = ['👍', '👎', '❤️', '😂', '🎉']
+// Sidebar sections, in order, as Grok Bot keeps them. The entry with an empty ID marks where
+// Unassigned sits; with no sections there is no list of them at all. Bots name their section by ID.
+type Section = { id: string; name: string }
+const sectionsFile = join(stateDir, 'sections.json')
+let sections: Section[] = existsSync(sectionsFile) ? await Bun.file(sectionsFile).json() : []
+const sectionOf = (id: string) => (sections.some(s => s.id && s.id === prefs[id]?.section) ? prefs[id]!.section! : '')
 
 class BotChannel {
 	queue: Job[] = []
@@ -162,7 +169,7 @@ class BotChannel {
 		const { messages, version, working } = this.snapshot
 		const last = messages.findLast(m => m.kind === 'me' || m.kind === 'bot')
 		const replies = messages.filter(m => m.kind === 'bot').length
-		return { id: this.bot.id, name: this.bot.name, thread: this.bot.thread, puck: pucks[this.bot.id], hidden: !!prefs[this.bot.id]?.hidden, version, working, replies, cards: this.cards.length, preview: last && 'text' in last ? last.text.slice(0, 120) : '' }
+		return { id: this.bot.id, name: this.bot.name, thread: this.bot.thread, puck: pucks[this.bot.id], hidden: !!prefs[this.bot.id]?.hidden, pinned: prefs[this.bot.id]?.pinned ?? 0, section: sectionOf(this.bot.id), version, working, replies, cards: this.cards.length, preview: last && 'text' in last ? last.text.slice(0, 120) : '' }
 	}
 
 	emit(type: string, data: Record<string, unknown>) {
@@ -584,6 +591,21 @@ Bun.serve({
 			await readUsage(url.searchParams.has('fresh') ? 30_000 : 10 * 60_000)
 			return Response.json(usageRead)
 		}
+		// The whole list at once, so renames, moves and deletes are one change. A deleted section's
+		// bots go back to Unassigned.
+		if (botId === 'sections') {
+			if (req.method === 'POST') {
+				const body = (await req.json().catch(() => ({}))) as { sections?: unknown }
+				const list = Array.isArray(body.sections) ? body.sections as { id?: unknown; name?: unknown }[] : null
+				const next = list?.map(s => ({ id: typeof s?.id === 'string' ? s.id : '-', name: s?.id === '' ? '' : typeof s?.name === 'string' ? s.name.trim() : '' }))
+				if (!next || next.length > 21 || new Set(next.map(s => s.id)).size !== next.length
+					|| next.some(s => s.id ? !/^[a-z0-9]{1,16}$/.test(s.id) || !s.name || s.name.length > 40 : false)) return new Response('bad sections', { status: 400 })
+				sections = next.some(s => s.id) ? (next.some(s => !s.id) ? next : [...next, { id: '', name: '' }]) : []
+				for (const id in prefs) if (prefs[id].section && !sections.some(s => s.id === prefs[id].section)) delete prefs[id].section
+				await Promise.all([saveJSON(sectionsFile, sections), saveJSON(prefsFile, prefs)])
+			}
+			return Response.json(sections)
+		}
 		if (botId === 'apps' && req.method === 'GET') {
 			await readApps(url.searchParams.has('fresh') ? 10_000 : 5 * 60_000)
 			// ?tools=<id> lists one connector's tools; only IDs the list above returned.
@@ -637,13 +659,23 @@ Bun.serve({
 			await saveJSON(pucksFile, pucks)
 			return Response.json(channel.summary())
 		}
-		// { hidden } or { react: { key, emoji } }; an empty emoji removes the reaction.
+		// { hidden }, { pinned }, { section } or { react: { key, emoji } }. An empty section or emoji removes it.
 		if (action === 'prefs' && req.method === 'POST') {
-			const body = (await req.json().catch(() => ({}))) as { hidden?: unknown; react?: { key?: unknown; emoji?: unknown } }
+			const body = (await req.json().catch(() => ({}))) as { hidden?: unknown; pinned?: unknown; section?: unknown; react?: { key?: unknown; emoji?: unknown } }
 			const mine = (prefs[channel.bot.id] ??= {})
 			if (body.hidden !== undefined) {
 				if (typeof body.hidden !== 'boolean') return new Response('bad hidden', { status: 400 })
 				mine.hidden = body.hidden
+			}
+			if (body.pinned !== undefined) {
+				if (typeof body.pinned !== 'boolean') return new Response('bad pinned', { status: 400 })
+				if (!body.pinned) delete mine.pinned
+				else mine.pinned ??= Date.now()
+			}
+			if (body.section !== undefined) {
+				if (typeof body.section !== 'string' || (body.section && !sections.some(s => s.id === body.section))) return new Response('unknown section', { status: 400 })
+				if (body.section) mine.section = body.section
+				else delete mine.section
 			}
 			if (body.react !== undefined) {
 				const { key, emoji } = body.react ?? {}

@@ -36,7 +36,32 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 /* Sidebar */
 aside { background: var(--side); display: flex; flex-direction: column; padding: 12px; }
 .tools { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }
-.home { margin: 12px auto 20px; padding: 8px 18px; border-radius: 12px; display: grid; justify-items: center; gap: 6px; font-size: 13px; }
+/* Home and pinned bots: one centred row of large Pucks with their names, as in Grok Bot. */
+#top { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin: 12px 0 20px; }
+.home { position: relative; width: 96px; padding: 8px 4px; border-radius: 12px; display: grid; justify-items: center; gap: 6px; font-size: 13px; }
+.home span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home .dot { position: absolute; top: 10px; right: 10px; }
+#peek { position: fixed; z-index: 10; max-width: 340px; padding: 10px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 4px 16px rgb(0 0 0 / 0.35); pointer-events: none; }
+#peek b { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; }
+#peek span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 4px; font-size: 13px; line-height: 18px; color: var(--muted); }
+/* Sections: a small muted header that collapses its bots, with a chevron on hover. */
+.section-head { width: 100%; height: 28px; margin-top: 8px; padding: 0 12px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 13px; text-align: left; }
+.section-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.section-head svg { width: 14px; height: 14px; visibility: hidden; }
+.section-head:hover, .section-head[aria-expanded="false"] { background: var(--hover); }
+.section-head:hover svg, .section-head[aria-expanded="false"] svg { visibility: visible; }
+#roster li:first-child .section-head, #roster li:first-child .section-name { margin-top: 0; }
+.section-name { width: 100%; height: 28px; margin-top: 8px; padding: 0 12px; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; outline: none; }
+.section-name:focus-visible { outline: none; }
+#roster .empty { padding: 6px 12px 10px; font-size: 12px; color: var(--muted); border-radius: 8px; }
+#roster li.drop > *, #roster li.drop.empty { background: var(--hover); outline: 1px dashed var(--muted); }
+/* A small confirmation, as Grok Bot's Delete section asks. */
+#ask { position: fixed; inset: 0; z-index: 11; background: var(--scrim); display: grid; place-items: center; }
+#ask .box { width: min(320px, calc(100% - 32px)); padding: 22px; border-radius: 16px; background: var(--card); }
+#ask h2 { margin: 0; font-size: 17px; line-height: 24px; font-weight: 500; }
+#ask p { margin: 8px 0 20px; font-size: 15px; line-height: 21px; color: var(--muted); }
+#ask .box > div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#ask .pill-button { height: 32px; }
 .home:hover, .home[aria-current] { background: var(--selected); }
 .home img { width: 72px; height: 72px; }
 #roster { flex: 1; overflow-y: auto; display: grid; align-content: start; gap: 4px; }
@@ -58,7 +83,10 @@ aside { background: var(--side); display: flex; flex-direction: column; padding:
 	body.compact aside { padding: 12px 8px; }
 	body { transition: grid-template-columns 200ms ease-out; }
 	body.compact .tools { display: none; }
-	body.compact .home { margin: 16px auto 12px; padding: 6px; font-size: 0; gap: 0; }
+	body.compact #top { flex-direction: column; align-items: center; margin: 16px 0 12px; }
+	body.compact .home { width: auto; padding: 6px; font-size: 0; gap: 0; }
+	body.compact .home span { display: none; }
+	body.compact .section-head, body.compact .section-name, body.compact #roster .empty { display: none; }
 	body.compact .home img { width: 40px; height: 40px; }
 	body.compact .row { grid-template-columns: 40px; padding: 0; justify-content: center; position: relative; }
 	body.compact .row div, body.compact .hidden-head, body.compact .account span:last-child { display: none; }
@@ -177,6 +205,7 @@ main header > * { pointer-events: auto; }
 #menu button { width: 100%; display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 8px; font-size: 14px; text-align: left; white-space: nowrap; }
 #menu button:hover { background: var(--hover); }
 #menu button.danger { color: var(--danger); }
+#menu button:disabled { color: var(--faint); background: none; }
 #menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
 #menu svg { width: 16px; height: 16px; }
 #menu .more svg:last-child { margin-left: auto; color: var(--muted); }
