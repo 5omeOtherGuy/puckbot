@@ -33,9 +33,10 @@ export function changedFiles(transcript: Transcript) {
 	return false
 }
 
-// Threads nested under the bot by a person or another thread have a different origin. Leave them alone.
-async function children(tools: PluginTools, bot: string, filters: string) {
-	const query = `parent:${bot} ${filters}`
+// The origin marks the threads this bot started. Threads a person or another thread nested under the bot have a
+// different origin, so they are left alone. Amp's parent: filter lists only nested children, so a top-level job is
+// found by its label instead.
+async function children(tools: PluginTools, bot: string, query: string) {
 	const found: Child[] = []
 	let cursor: string | undefined
 	do {
@@ -50,6 +51,8 @@ export type JobCheck = { kept?: boolean; refusedAt?: number }
 
 export async function tidyJobs(tools: PluginTools, bot: string, options: {
 	openTask: (thread: string) => boolean
+	// A bot this bot created through bot_roster is a top-level thread it started too. It keeps its label.
+	isBot: (job: Child) => boolean
 	transcript: (thread: string) => Promise<Transcript>
 	memory: Map<string, JobCheck>
 	now?: number
@@ -57,6 +60,7 @@ export async function tidyJobs(tools: PluginTools, bot: string, options: {
 }) {
 	const result = { unlabeled: [] as string[], archived: [] as string[], kept: [] as string[], refused: [] as { id: string; title: string; reason: string }[] }
 	for (const job of await children(tools, bot, 'label:bot archived:false')) {
+		if (options.isBot(job)) continue
 		await tools.call('amp.update_thread', { thread: job.id, labels: { remove: ['bot'] } })
 		result.unlabeled.push(job.id)
 	}
@@ -64,7 +68,7 @@ export async function tidyJobs(tools: PluginTools, bot: string, options: {
 	if (!options.archive || days === 0) return result
 	const now = options.now ?? Date.now()
 	const period = days * 86_400_000
-	for (const job of await children(tools, bot, 'archived:false pinned:false')) {
+	for (const job of await children(tools, bot, `parent:${bot} archived:false pinned:false`)) {
 		const seen = options.memory.get(job.id)
 		if (seen?.kept || (seen?.refusedAt && now - seen.refusedAt < period)) continue
 		if (!job.updatedAt || now - Date.parse(job.updatedAt) < period || options.openTask(job.id)) continue
