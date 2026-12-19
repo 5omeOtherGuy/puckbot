@@ -165,8 +165,8 @@ function nearbyPortrait(e) {
 function followPointer(e) {
 	if (reducedMotion.matches || !e.isPrimary) return
 	const touch = e.pointerType === 'touch'
-	const row = e.target.closest('#home, #roster .row, #pill, .profile')
-	const openingChat = touch && row?.matches('#home, .row')
+	const row = e.target.closest('.home, #roster .row, #pill, .profile')
+	const openingChat = touch && row?.matches('.home, .row')
 	cancelAnimationFrame(aimFrame)
 	clearTimeout(touchReset)
 	aimFrame = requestAnimationFrame(() => {
