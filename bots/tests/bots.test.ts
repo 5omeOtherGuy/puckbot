@@ -421,6 +421,26 @@ test('an event only runs once for the named source, and two auth failures pause 
 	await expect(h.call(alpha, 'bot_routine', { action: 'history', id: 'count' })).rejects.toThrow('top level')
 })
 
+test('a provider failure retries once on another model and a failed run records why', async () => {
+	const h = await host()
+	await h.call(alpha, 'bot_profile', profile)
+	await h.call(alpha, 'bot_routine', { action: 'create', trigger: 'fixture', prompt: 'Count to ten.', name: 'Count', enabled: true })
+	const event = { action: 'event', trigger: 'fixture', id: 'count' }
+	const models: unknown[] = []
+	h.ai.generate = async (request: { model: string }) => {
+		models.push(request.model)
+		if (request.model.startsWith('openai/')) throw new Error('OpenAI stream error: The usage limit has been reached')
+		return 'ten'
+	}
+	expect(JSON.parse(String(await h.call(alpha, 'bot_routine', { ...event, receipt: 'A' }))).status).toBe('succeeded')
+	expect(models).toEqual(['openai/gpt-6.3-astra', 'anthropic/claude-sonnet-5-5'])
+	h.ai.generate = async () => { throw new Error('Both providers are down') }
+	const failed = JSON.parse(String(await h.call(alpha, 'bot_routine', { ...event, receipt: 'B' })))
+	expect(failed).toMatchObject({ status: 'failed', error: 'Both providers are down' })
+	const history = JSON.parse(String(await h.call(alpha, 'bot_routine', { action: 'history', id: 'count' })))
+	expect(history.map((r: { status: string, error: string | null }) => [r.status, r.error])).toEqual([['failed', 'Both providers are down'], ['succeeded', null]])
+})
+
 test('a mailbox routine reads one assigned account, pauses on repeated refusal and never falls back', async () => {
 	const root = scratch()
 	let h = await host(root)
