@@ -758,6 +758,12 @@ function openManage(manageTab = 'General') {
 	render()
 }
 function closeManage() { state.manage = false; render(); $('input').focus() }
+// Puts a request for the open bot in the message box, ready to finish and send.
+function askChat(text) {
+	closeManage()
+	$('input').value = text
+	$('input').oninput()
+}
 // The description is edited in place, as in Grok Bot: click it, type, Enter saves and Escape cancels.
 function describe(b, input) {
 	const d = info[b.id]?.details
@@ -797,7 +803,17 @@ function renderManage() {
 	const sections = []
 	const plug = 'M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0zM12 16v5'
 	const book = 'M4 5a2 2 0 0 1 2-2h5v17H6a2 2 0 0 0-2 2zM20 5a2 2 0 0 0-2-2h-5v17h5a2 2 0 0 1 2 2z'
-	const add = () => el('button', { className: 'pill-button add-menu', disabled: true }, 'Add', svg('m6 9 6 6 6-6'))
+	// Grok Bot's Add menu. Bots save skills themselves, so both items hand the request to the chat.
+	const add = () => el('button', { className: 'pill-button add-menu', onclick: e => {
+		e.stopPropagation()
+		const box = e.currentTarget.getBoundingClientRect()
+		const mine = apps.data?.mine ?? []
+		const menu = showItems([
+			['New skill', 'M4 20h4L19 9l-4-4L4 16z', () => askChat('Save a new skill: ')],
+			['Add from your skills', book, mine.length ? mine.map(k => [k.name, book, () => askChat(`Save my skill "${k.name}" to your library.`)]) : null],
+		])
+		place(menu, box.right - menu.offsetWidth, box.bottom + 6)
+	} }, 'Add', svg('m6 9 6 6 6-6'))
 	if (!d) {
 		sections.push(el('p', { className: 'later', textContent: !data?.loaded ? 'Loading from the backup' : data.error || `${b.name} has no backup PuckBot can read.` }))
 	} else if (tab === 'General') {
@@ -816,7 +832,13 @@ function renderManage() {
 				: [row(el('span', { className: 'chip' }, svg(book)), 'No saved skills yet', 'Skills teach this Bot how to handle repeated tasks', add())])))
 		if (pages.length) sections.push(el('h4', { textContent: 'Pages' }),
 			el('div', { className: 'group' }, ...pages.map(e => row(el('span', { className: 'chip' }, svg('M6 3h9l4 4v14H6zM14 3v5h5')), e.name, e.description))))
-		sections.push(el('p', { className: 'note', textContent: `${b.name} can also use the skills in its Amp project and plugins. Ask in chat to save a new one.` }))
+		// Every bot also uses the owner's skills, Amp's built-in ones and those from plugins, as Connect apps lists them.
+		apps.data ?? (apps.loading ??= loadApps().then(renderManage))
+		const counts = apps.data && [apps.data.mine.length, apps.data.official.length, apps.data.plugins.reduce((n, p) => n + p.skills.length, 0)]
+		sections.push(el('p', { className: 'note' }, counts
+			? `${b.name} can use ${counts[0] + counts[1] + counts[2]} more skills: ${counts[0]} of your own, ${counts[1]} built in, and ${counts[2]} from connected apps · `
+			: `${b.name} can also use your skills and those from connected apps · `,
+			el('button', { className: 'link', textContent: 'Manage skills', onclick: () => openApps('manage') })))
 	}
 	const focused = document.activeElement
 	page.style.setProperty('--banner', ACCENTS[puckFor(b)])
@@ -1040,6 +1062,8 @@ function submenu([label, icon, items]) {
 		sub.dataset.for = label
 		sub.style.top = `${button.offsetTop - 6}px`
 		$('menu').append(sub)
+		// Near the window's right edge, the second menu opens to the left instead.
+		if (sub.getBoundingClientRect().right > innerWidth - 8) sub.classList.add('left')
 	}
 	return button
 }
