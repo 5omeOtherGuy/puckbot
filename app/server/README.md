@@ -92,7 +92,7 @@ This replaces the Host check with a check of the `Tailscale-User-Login` header. 
 | `POST /api/<bot>/profile` | Queues a bot turn that sets `{ name, title, zone, publicDescription }` with `bot_profile` |
 | `POST /api/<bot>/routine` | Queues a bot turn that pauses or resumes `{ id, enabled }` with `bot_routine`. Only routines the backup lists are accepted |
 
-The details pane reads the bot's private backup project (`bot_backup`), not its live tools. The server keeps a shallow clone of each backup in `$PUCKBOT_STATE/backups/` and fetches it about once a minute.
+The details pane reads the bot's private backup project (`bot_backup`), not its live tools. The server keeps a shallow clone of each backup in `$PUCKBOT_STATE/backups/`. It fetches the backup at startup and after thread changes. While you watch a bot or a fetch keeps failing, the server checks that backup about once a minute.
 
 Bots list their routines in the backup once their plugin includes the routine list; until then, and for a bot without routines, the pane shows "No routines yet". The Computer row shows whether the bot is working and its orb size, which the server reads from `amp orb system-metrics` every half hour.
 

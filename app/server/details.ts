@@ -26,6 +26,7 @@ async function git(dir: string, ...args: string[]) {
 export class Backup {
 	details?: Details
 	error = ''
+	stale = true
 	readAt = 0
 	reading?: Promise<void>
 
@@ -36,6 +37,8 @@ export class Backup {
 	read(maxAge = 30_000) {
 		if (Date.now() - this.readAt < maxAge) return Promise.resolve()
 		this.reading ??= (async () => {
+			// A change during the fetch must still trigger the next read.
+			this.stale = false
 			try {
 				if (!existsSync(join(this.dir, 'HEAD'))) {
 					await mkdir(this.dir, { recursive: true, mode: 0o700 })

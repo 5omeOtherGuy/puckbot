@@ -310,20 +310,22 @@ async function readTools(id: string) {
 // so a first start doesn't run an export for every bot at once.
 async function poll() {
 	for (const channel of channels.values()) {
-		// A changed backup renames the bot in the sidebar; a cheap fetch at most once a minute.
-		void channel.readDetails(60_000)
 		try {
 			const meta = await metadata(channel.bot.thread)
 			channel.agent = meta.agentState
 			// agentState trails the agent by about 10 s, so a working bot is read every 6 s and every bot
 			// at least every 5 minutes, besides each change Amp reports.
 			const updated = `${meta.updatedAt}:${meta.stats?.messageCount}:${meta.agentState?.state}`
+			const changed = updated !== channel.updated
+			if (changed && channel.backup) channel.backup.stale = true
 			const since = Date.now() - channel.readAt
-			const due = updated !== channel.updated || (channel.snapshot.working && since >= 6_000) || since >= 5 * 60_000
+			const due = changed || (channel.snapshot.working && since >= 6_000) || since >= 5 * 60_000
 			if (due && await channel.refresh()) channel.updated = updated
 		} catch (error) {
 			console.error(`bot ${channel.bot.id} poll failed: ${String(error instanceof Error ? error.message : error).slice(0, 300)}`)
 		}
+		const backup = channel.backup
+		if (backup && (backup.stale || backup.error || channel.listeners.size)) void channel.readDetails(60_000)
 	}
 	setTimeout(poll, pollMs)
 }
